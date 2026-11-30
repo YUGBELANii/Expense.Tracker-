@@ -141,7 +141,7 @@ function Login() {
 export default function AdminApp() {
   const { section: sectionParam } = useParams();
   const navigate = useNavigate();
-  const section = sectionParam || 'partners';
+  const section = sectionParam || 'products';
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
 
@@ -263,7 +263,8 @@ export default function AdminApp() {
     }
   }, [allowed]);
 
-  // Load all admin data
+  // Load store data and optional delivery data independently.
+  // A delivery-module failure must never prevent products/inventory from loading.
   const loadAll = useCallback(async () => {
     if (!sb || !allowed) return;
 
@@ -272,74 +273,74 @@ export default function AdminApp() {
 
     const m = month || today().slice(0, 7);
     const [y, mo] = m.split('-').map(Number);
-
     const start = m + '-01';
-
     const next =
       mo === 12
         ? `${y + 1}-01-01`
         : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
 
-    try {
-      const [ps, ss, rs, pays, productRows] = await Promise.all([
-        ok(sb.from('delivery_partners').select('*').order('created_at')),
-        ok(sb.from('delivery_settings').select('*').eq('id', 1)),
-        ok(
-          sb.from('delivery_records')
-            .select('*')
-            .gte('delivery_date', start)
-            .lt('delivery_date', next)
-            .order('delivery_date', { ascending: false })
-            .order('created_at', { ascending: false })
-            .limit(5000)
-        ),
-        ok(
-          sb.from('delivery_payments')
-            .select('*')
-            .gte('payment_date', start)
-            .lt('payment_date', next)
-            .order('payment_date', { ascending: false })
-            .order('created_at', { ascending: false })
-            .limit(5000)
-        ),
-        ok(sb.from('products').select('*').order('name'))
+    const loadDeliveryModule = async () => {
+      try {
+        const [ps, ss, rs, pays] = await Promise.all([
+          ok(sb.from('delivery_partners').select('*').order('created_at')),
+          ok(sb.from('delivery_settings').select('*').eq('id', 1)),
+          ok(
+            sb.from('delivery_records')
+              .select('*')
+              .gte('delivery_date', start)
+              .lt('delivery_date', next)
+              .order('delivery_date', { ascending: false })
+              .order('created_at', { ascending: false })
+              .limit(5000)
+          ),
+          ok(
+            sb.from('delivery_payments')
+              .select('*')
+              .gte('payment_date', start)
+              .lt('payment_date', next)
+              .order('payment_date', { ascending: false })
+              .order('created_at', { ascending: false })
+              .limit(5000)
+          )
+        ]);
+
+        setPartners(ps || []);
+        setSettings(ss[0] || { ...DEFAULTS });
+        setRatesForm(ss[0] || { ...DEFAULTS });
+        setRecords(rs || []);
+        setPayments(pays || []);
+
+        if (!selectedPartner && ps?.length) {
+          setSelectedPartner(ps[0].id);
+        }
+      } catch (e) {
+        setErr(e.message || 'Delivery tools could not be loaded. Store management remains available.');
+      }
+    };
+
+    const loadStoreModules = async () => {
+      try {
+        const productRows = await ok(sb.from('products').select('*').order('name'));
+        setProducts(productRows || []);
+      } catch (e) {
+        setErr(e.message || 'Could not load products.');
+      }
+
+      await loadShelfBatches();
+
+      const [manufacturerResult, brandResult, supplierResult] = await Promise.allSettled([
+        ok(sb.from('manufacturers').select('*').order('name')),
+        ok(sb.from('brands').select('id,name,manufacturer_id').order('name')),
+        ok(sb.from('suppliers').select('*').order('name'))
       ]);
 
-      setPartners(ps);
-      setSettings(ss[0] || { ...DEFAULTS });
-      setRatesForm(ss[0] || { ...DEFAULTS });
-      setRecords(rs);
-      setPayments(pays);
-      setProducts(productRows || []);
+      setManufacturers(manufacturerResult.status === 'fulfilled' ? manufacturerResult.value || [] : []);
+      setBrands(brandResult.status === 'fulfilled' ? brandResult.value || [] : []);
+      setSuppliers(supplierResult.status === 'fulfilled' ? supplierResult.value || [] : []);
+    };
 
-      if (!selectedPartner && ps.length) {
-        setSelectedPartner(ps[0].id);
-      }
-      await loadShelfBatches();
-      try {
-        const mans = await ok(sb.from('manufacturers').select('*').order('name'));
-        setManufacturers(mans || []);
-      } catch (_e) {
-        setManufacturers([]);
-      }
-      try {
-        const brs = await ok(sb.from('brands').select('id,name,manufacturer_id').order('name'));
-        setBrands(brs || []);
-      } catch (_e) {
-        setBrands([]);
-      }
-      try {
-        const sups = await ok(sb.from('suppliers').select('*').order('name'));
-        setSuppliers(sups || []);
-      } catch (_e) {
-        // Table missing until the suppliers/batches SQL migration is run.
-        setSuppliers([]);
-      }
-    } catch (e) {
-      setErr(
-        e.message ||
-        'Failed to load admin data. Check Supabase auth/RLS policies.'
-      );
+    try {
+      await Promise.all([loadStoreModules(), loadDeliveryModule()]);
     } finally {
       setLoading(false);
     }
