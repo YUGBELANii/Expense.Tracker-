@@ -400,3 +400,92 @@ label input,label select, label textarea{display:block;width:100%;margin-top:4px
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
 }
+
+
+/* Commercial forms: add consistent separation between controls and actions */
+.commercial-app .f {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20px;
+}
+
+.commercial-app .f > .grid {
+  width: 100%;
+  column-gap: 20px;
+  row-gap: 22px;
+}
+
+.commercial-app .f label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.commercial-app .f label input,
+.commercial-app .f label select,
+.commercial-app .f label textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.commercial-app .f .advanced-fields {
+  align-self: stretch;
+  margin: 4px 0 0;
+}
+
+.commercial-app .f .advanced-fields .grid {
+  margin-top: 16px;
+  row-gap: 20px;
+}
+
+.commercial-app .f > .btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.commercial-app .f > .hint {
+  margin: -6px 0 0;
+}
+
+.commercial-app .header-actions {
+  gap: 12px;
+}
+
+.commercial-app .header-actions > button,
+.commercial-app .f > button {
+  flex-shrink: 0;
+}
+
+.commercial-app .btn + .btn,
+.commercial-app .theme-toggle + .btn {
+  margin-left: 4px;
+}
+
+@media (max-width: 560px) {
+  .commercial-app .f {
+    gap: 18px;
+  }
+
+  .commercial-app .f > .grid {
+    row-gap: 18px;
+  }
+
+  .commercial-app .f > .btn {
+    align-self: stretch;
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  .commercial-app .header-actions {
+    gap: 10px;
+  }
+
+  .commercial-app .header-actions > button {
+    min-width: 0;
+  }
+}
