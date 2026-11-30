@@ -12,7 +12,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LedgerApp />} />
           <Route path="/delivery" element={<LedgerApp />} />
-          <Route path="/admin" element={<Navigate to="/admin/partners" replace />} />
+          <Route path="/admin" element={<Navigate to="/admin/products" replace />} />
           <Route path="/admin/:section" element={<AdminApp />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
