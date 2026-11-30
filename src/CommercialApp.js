@@ -21,7 +21,8 @@ function Login({ darkMode, onToggleTheme }) {
 }
 
 export default function App() {
-  const [darkMode,setDarkMode]=useState(()=>{try{return localStorage.getItem('commercial-theme')==='dark';}catch{return false;}});\n  const toggleTheme=()=>setDarkMode(value=>!value);\n  useEffect(()=>{document.documentElement.dataset.theme=darkMode?'dark':'light';try{localStorage.setItem('commercial-theme',darkMode?'dark':'light');}catch{}},[darkMode]);
+  const [darkMode,setDarkMode]=useState(()=>{try{return localStorage.getItem('commercial-theme')==='dark';}catch{return false;}});
+  const toggleTheme=()=>setDarkMode(value=>!value);\n  useEffect(()=>{document.documentElement.dataset.theme=darkMode?'dark':'light';try{localStorage.setItem('commercial-theme',darkMode?'dark':'light');}catch{}},[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
   const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
