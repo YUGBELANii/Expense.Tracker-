@@ -489,3 +489,79 @@ label input,label select, label textarea{display:block;width:100%;margin-top:4px
     min-width: 0;
   }
 }
+
+
+/* Admin panel: consistent field spacing across every section, including Products */
+.admin-shell .f {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 22px;
+}
+
+.admin-shell .f > .grid,
+.admin-shell > .grid,
+.admin-shell .admin-card > .grid {
+  width: 100%;
+  column-gap: 22px;
+  row-gap: 22px;
+}
+
+.admin-shell .grid > label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.admin-shell label input,
+.admin-shell label select,
+.admin-shell label textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 11px 12px;
+  border-radius: 9px;
+}
+
+.admin-shell .f > h3,
+.admin-shell .f > h2 {
+  margin: 0;
+}
+
+.admin-shell .f > .row {
+  gap: 12px;
+  margin-top: 0;
+}
+
+.admin-shell .f > .btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+@media (max-width: 600px) {
+  .admin-shell .f {
+    gap: 18px;
+  }
+
+  .admin-shell .f > .grid,
+  .admin-shell > .grid,
+  .admin-shell .admin-card > .grid {
+    grid-template-columns: 1fr;
+    row-gap: 18px;
+  }
+
+  .admin-shell .grid .full {
+    grid-column: auto;
+  }
+
+  .admin-shell .f > .btn {
+    align-self: stretch;
+    width: 100%;
+  }
+}
