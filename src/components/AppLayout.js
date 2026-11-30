@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
+import { adminModuleGroups, ledgerModules } from '../config/appModules';
 
-export default function AppLayout({ children }) {
+export default function AppLayout({ children, appName = 'Store Ledger' }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
+  const navGroups = isAdmin
+    ? adminModuleGroups
+    : ledgerModules;
 
   useEffect(() => {
     if (drawerOpen) {
@@ -17,57 +21,38 @@ export default function AppLayout({ children }) {
     };
   }, [drawerOpen]);
 
-  const ledgerNav = [
-    { to: '/', label: 'Stock Ledger', icon: '📦', end: true },
-    { to: '/delivery', label: 'Delivery', icon: '🚚', end: false },
-  ];
-
-  const adminNav = [
-    { to: '/admin/partners', label: 'Partners', icon: '👥' },
-    { to: '/admin/products', label: 'Products', icon: '📋' },
-    { to: '/admin/stock', label: 'Stock Management', icon: '📦' },
-    { to: '/admin/suppliers', label: 'Suppliers', icon: '🏭' },
-    { to: '/admin/purchases', label: 'Purchases', icon: '🧾' },
-    { to: '/admin/price-comparison', label: 'Price Comparison', icon: '⚖️' },
-    { to: '/admin/restock', label: 'Restock', icon: '🔔' },
-    { to: '/admin/brandAssignment', label: 'Manufacturer Assigner', icon: '🏷️' },
-    { to: '/admin/shelfLife', label: 'Shelf Life', icon: '⏳' },
-    { to: '/admin/manufacturers', label: 'Manufacturers', icon: '🏢' },
-    { to: '/admin/salary', label: 'Salary & Rates', icon: '💰' },
-    { to: '/admin/payments', label: 'Payments', icon: '💳' },
-    { to: '/admin/history', label: 'Records & History', icon: '📜' },
-  ];
-
-  const navItems = isAdmin ? adminNav : ledgerNav;
-
   const closeDrawer = () => setDrawerOpen(false);
 
   return (
     <div className="app-shell">
       <div className={`app-drawer-backdrop ${drawerOpen ? 'open' : ''}`} onClick={closeDrawer} aria-hidden="true" />
       <aside className={`app-sidebar ${drawerOpen ? 'mobile-open' : ''}`}>
-        <div className="app-sidebar-brand">Expense Tracker</div>
-        <div className="app-sidebar-section">Navigation</div>
-        <ul className="app-nav">
-          {navItems.map(item => (
-            <li key={item.to}>
-              <NavLink
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) => isActive ? 'active' : ''}
-                onClick={closeDrawer}
-              >
-                <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-                {item.label}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
+        <div className="app-sidebar-brand">{appName}</div>
+        {navGroups.map(group => (
+          <React.Fragment key={group.title}>
+            <div className="app-sidebar-section">{group.title}</div>
+            <ul className="app-nav">
+              {group.items.map(item => (
+                <li key={item.to}>
+                  <NavLink
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) => isActive ? 'active' : ''}
+                    onClick={closeDrawer}
+                  >
+                    <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </React.Fragment>
+        ))}
         <div className="app-sidebar-section">Quick links</div>
         <ul className="app-nav">
           {!isAdmin && (
             <li>
-              <Link to="/admin/partners" className="" onClick={closeDrawer}>
+              <Link to="/admin/products" onClick={closeDrawer}>
                 <span className="nav-icon" aria-hidden="true">⚙️</span>
                 Admin Panel
               </Link>
@@ -75,7 +60,7 @@ export default function AppLayout({ children }) {
           )}
           {isAdmin && (
             <li>
-              <Link to="/" className="" onClick={closeDrawer}>
+              <Link to="/" onClick={closeDrawer}>
                 <span className="nav-icon" aria-hidden="true">🏠</span>
                 Back to Ledger
               </Link>
@@ -86,7 +71,7 @@ export default function AppLayout({ children }) {
       <div className="app-main">
         <div className="app-mobile-bar">
           <button type="button" aria-label="Open menu" onClick={() => setDrawerOpen(true)}>☰</button>
-          <span className="title">{isAdmin ? 'Admin' : 'Ledger'}</span>
+          <span className="title">{isAdmin ? 'Store management' : 'Inventory'}</span>
         </div>
         <div className="app-main-inner">
           {children}
