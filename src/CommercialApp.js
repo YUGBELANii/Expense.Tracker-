@@ -1,12 +1,113 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sb, isAdminRole } from './lib/supabase';
+import { barcodeDataUrl, generateInternalBarcode, normalizeBarcode, validateBarcode } from './services/barcode';
+import { BUSINESS_TYPES, CAPABILITY_KEYS, CAPABILITY_LABELS, getBusinessType, normalizeCapabilities } from './businessSetup';
+import StockAuditSection from './components/StockAuditSection';
 
 const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('en-CA');
 const uid = () => crypto.randomUUID();
 const read = async query => { const { data, error } = await query; if (error) throw error; return data; };
 
-function Login({ darkMode, onToggleTheme }) {
+function BarcodePreview({ value }) {
+  if (!value) return <p className="hint">No barcode assigned.</p>;
+  const image = barcodeDataUrl(value, { height: 64, module: 2 });
+  function printLabel() {
+    const popup = window.open('', '_blank', 'noopener,noreferrer,width=420,height=260');
+    if (!popup) return;
+    popup.document.write(`<html><body style="font-family:sans-serif;text-align:center;padding:24px"><img src="${image}" style="max-width:100%"/><p>${value.replace(/[&<>"']/g, '')}</p></body></html>`);
+    popup.document.close();
+    window.setTimeout(() => popup.print(), 100);
+  }
+  return <div className="barcode-preview">
+    <img src={image} alt={`Barcode ${value}`} />
+    <code>{value}</code>
+    <div className="row">
+      <a className="btn ghost small" href={image} download={`${value}.svg`}>Download label</a>
+      <button className="btn ghost small" type="button" onClick={printLabel}>Print label</button>
+    </div>
+  </div>;
+}
+
+function CameraBarcodeScanner({ onDetected, onClose }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [state, setState] = useState('Starting camera…');
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    async function start() {
+      if (!('BarcodeDetector' in window)) {
+        setState('Camera scanning is not supported by this browser. Use a scanner or enter the barcode manually.');
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setState('Camera access is unavailable. Use a scanner or enter the barcode manually.');
+        return;
+      }
+      try {
+        const detector = new window.BarcodeDetector();
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        if (cancelled) { stream.getTracks().forEach(track => track.stop()); return; }
+        streamRef.current = stream;
+        if (!videoRef.current) return;
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        const scan = async () => {
+          if (cancelled) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            if (cancelled) return;
+            if (codes[0]?.rawValue) { onDetected(codes[0].rawValue); return; }
+            setState('Point the camera at a barcode.');
+          } catch (_e) { if (!cancelled) setState('Could not read this barcode. Try again or enter it manually.'); }
+          timer = window.setTimeout(scan, 250);
+        };
+        scan();
+      } catch (error) {
+        if (!cancelled) setState(error.name === 'NotAllowedError' ? 'Camera permission was denied. Use a scanner or enter the barcode manually.' : 'Camera could not be started. Use a scanner or enter the barcode manually.');
+      }
+    }
+    start();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      streamRef.current?.getTracks().forEach(track => track.stop());
+    };
+  }, [onDetected]);
+  return <div className="barcode-camera">
+    <video ref={videoRef} muted playsInline aria-label="Barcode camera preview" />
+    <p className="hint">{state}</p>
+    <button className="btn ghost small" type="button" onClick={onClose}>Close scanner</button>
+  </div>;
+}
+
+function Registration({ darkMode, onToggleTheme, onBack }) {
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [terms, setTerms] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event) {
+    event.preventDefault(); setError(''); setSuccess('');
+    if (password !== confirmPassword) { setError('Passwords do not match.'); return; }
+    if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    if (!terms) { setError('Please accept the terms to create an account.'); return; }
+    setBusy(true);
+    try {
+      const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { full_name: fullName.trim() } } });
+      if (authError) throw authError;
+      setSuccess(data.session ? 'Account created. Continue by creating your organization.' : 'Account created. Check your email to verify your address, then sign in.');
+    } catch (e) { setError(e.message || 'Registration failed.'); }
+    finally { setBusy(false); }
+  }
+  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>Create your account</h1><p className="hint">Start your Commercial Inventory workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>{darkMode ? '☀️' : '🌙'}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Full name<input value={fullName} onChange={e=>setFullName(e.target.value)} autoComplete="name" required /></label><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" minLength="8" required /></label><label>Confirm password<input type="password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} autoComplete="new-password" minLength="8" required /></label></div><label className="check-row"><input type="checkbox" checked={terms} onChange={e=>setTerms(e.target.checked)} required /> <span>I agree to the account terms.</span></label>{error&&<p className="err">{error}</p>}{success&&<p className="notice ok">{success}</p>}<button className="btn" disabled={busy}>{busy?'Creating account…':'Create account'}</button><button className="btn ghost" type="button" onClick={onBack}>Back to sign in</button></form></section></main>;
+}
+
+function Login({ darkMode, onToggleTheme, onRegister }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -17,22 +118,58 @@ function Login({ darkMode, onToggleTheme }) {
     catch (e) { setError(e.message || 'Sign in failed'); }
     finally { setBusy(false); }
   }
-  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>Commercial Inventory</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></label></div>{error && <p className="err">{error}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section></main>;
+  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>Commercial Inventory</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required /></label></div>{error && <p className="err">{error}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button><button className="btn ghost" type="button" onClick={onRegister}>Create a new account</button></form></section></main>;
+}
+
+function OrganizationCreate({ darkMode, onToggleTheme, onCreated }) {
+  const [form, setForm] = useState({ name:'', email:'', phone:'', address:'' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event) {
+    event.preventDefault(); setError(''); setBusy(true);
+    try {
+      const { data, error: createError } = await sb.rpc('create_organization_with_owner', { p_name: form.name, p_contact_email: form.email || null, p_contact_phone: form.phone || null, p_address: form.address || null });
+      if (createError) throw createError;
+      onCreated(data);
+    } catch (e) { setError(e.message || 'Organization could not be created. Apply the onboarding migration and try again.'); }
+    finally { setBusy(false); }
+  }
+  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><p className="eyebrow">First step</p><h1>Create your organization</h1><p className="hint">Your organization keeps inventory, suppliers and settings isolated.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>{darkMode ? '☀️' : '🌙'}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Organization name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} minLength="2" required /></label><label>Contact email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} /></label><label>Phone<input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} /></label><label className="full">Address<textarea value={form.address} onChange={e=>setForm({...form,address:e.target.value})} rows="3" /></label></div>{error&&<p className="err">{error}</p>}<button className="btn" disabled={busy}>{busy?'Creating organization…':'Create organization'}</button></form></section></main>;
 }
 
 export default function App() {
-  const [darkMode,setDarkMode]=useState(()=>{try{return localStorage.getItem('commercial-theme')==='dark';}catch{return false;}});
+  const [darkMode,setDarkMode]=useState(()=>{
+    try {
+      const saved = localStorage.getItem('commercial-theme');
+      if (saved === 'dark' || saved === 'light') return saved === 'dark';
+    } catch {}
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches || false;
+  });
   const toggleTheme=()=>setDarkMode(value=>!value);
-  useEffect(()=>{document.documentElement.dataset.theme=darkMode?'dark':'light';try{localStorage.setItem('commercial-theme',darkMode?'dark':'light');}catch{}},[darkMode]);
+  useEffect(()=>{
+    const theme = darkMode ? 'dark' : 'light';
+    document.documentElement.dataset.theme=theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', darkMode ? '#101713' : '#172b27');
+    try{localStorage.setItem('commercial-theme',theme);}catch{}
+  },[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
   const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
+  const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);
+  const [businessSetup,setBusinessSetup]=useState({ businessType:'', completed:false, capabilities:{}, available:true });
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
   const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
   const [loading,setLoading]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('');
-  const [product,setProduct]=useState({name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
+  const [product,setProduct]=useState({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
+  const [productSearch,setProductSearch]=useState('');
+  const [barcodeMessage,setBarcodeMessage]=useState('');
+  const [barcodeBusy,setBarcodeBusy]=useState(false);
+  const [cameraOpen,setCameraOpen]=useState(false);
+  const scannerBufferRef=useRef({ value:'', startedAt:0, timer:null });
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
   const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
   const [adjustment,setAdjustment]=useState({product_id:'',location_id:'',mode:'add',quantity:'',reason:''});
+  const [setupDraftType,setSetupDraftType]=useState('');
+  const [setupDraftCapabilities,setSetupDraftCapabilities]=useState({});
 
   useEffect(()=>{
     if(!sb){setAuthReady(true);return;}
@@ -43,14 +180,34 @@ export default function App() {
   useEffect(()=>{
     let cancelled=false;
     async function loadMembership(){
-      setMembership(null);setOrg(null);
-      if(!session?.user)return;
+      setMembership(null);setOrg(null);setMembershipReady(false);
+      if(!session?.user){setMembershipReady(true);return;}
       try{
-        const rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id));
+        let rows;
+        try {
+          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id));
+        } catch (extendedError) {
+          // Existing deployments remain usable until the additive setup migration is applied.
+          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id));
+          if (!cancelled) setBusinessSetup({ businessType:'', completed:false, capabilities:{}, available:false, error:extendedError.message });
+        }
         if(cancelled)return;
         const row=rows?.[0];
-        if(row){setMembership(row);setOrg(row.organizations);}
-      }catch(e){if(!cancelled)setError('Could not load organization access: '+e.message);}
+        if(row){
+          setMembership(row);setOrg(row.organizations);
+          const organization = row.organizations || {};
+          setBusinessSetup({
+            businessType: organization.business_type || '',
+            completed: organization.business_setup_completed === true,
+            capabilities: normalizeCapabilities(organization.capabilities, getBusinessType(organization.business_type)?.capabilities),
+            available: organization.business_type !== undefined
+          });
+          setSetupDraftType(organization.business_type || '');
+          setSetupDraftCapabilities(normalizeCapabilities(organization.capabilities, getBusinessType(organization.business_type)?.capabilities));
+          if (organization.business_setup_completed !== true) setTab('settings');
+        }
+        setMembershipReady(true);
+      }catch(e){if(!cancelled){setError('Could not load organization access: '+e.message);setMembershipReady(true);}}
     }
     loadMembership();return ()=>{cancelled=true;};
   },[session]);
@@ -72,16 +229,110 @@ export default function App() {
     }catch(e){setError('Could not load workspace data: '+e.message);}
     finally{setLoading(false);}
   },[membership]);
+
+  function chooseBusinessType(typeId) {
+    const type = getBusinessType(typeId);
+    if (!type) return;
+    setSetupDraftType(typeId);
+    setSetupDraftCapabilities(normalizeCapabilities(type.capabilities, type.capabilities));
+  }
+
+  async function saveBusinessSetup(event) {
+    event.preventDefault();
+    if (!isAdmin || !membership?.organization_id || !setupDraftType) return;
+    const type = getBusinessType(setupDraftType);
+    if (!type) return;
+    setError(''); setNotice(''); setLoading(true);
+    try {
+      const capabilities = normalizeCapabilities(setupDraftCapabilities, type.capabilities);
+      await read(sb.from('organizations').update({ business_type: setupDraftType, business_setup_completed: true, capabilities }).eq('id', membership.organization_id));
+      setBusinessSetup({ businessType: setupDraftType, completed: true, capabilities, available: true });
+      setOrg(current => ({ ...current, business_type: setupDraftType, business_setup_completed: true, capabilities }));
+      setNotice('Business setup saved. Your product workflow now follows these capabilities.');
+    } catch (e) {
+      setError('Business setup could not be saved: ' + e.message);
+    } finally { setLoading(false); }
+  }
   useEffect(()=>{load();},[load]);
+
+  const applyScannedBarcode = useCallback(value => {
+    const result = validateBarcode(value);
+    if (!result.valid) { setBarcodeMessage(result.message); return; }
+    setProduct(current => ({ ...current, barcode: result.value }));
+    const match = products.find(item => normalizeBarcode(item.barcode) === result.value);
+    if (match) {
+      setProductSearch(result.value);
+      setBarcodeMessage(`Identified product: ${match.name}.`);
+    } else {
+      setBarcodeMessage(result.value ? `Unknown barcode: ${result.value}. You can assign it to this product or enter another barcode.` : 'No barcode detected.');
+    }
+    setCameraOpen(false);
+  }, [products]);
+
+  useEffect(() => {
+    const scanner = scannerBufferRef.current;
+    function onKeyDown(event) {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const now = Date.now();
+      if (event.key === 'Enter') {
+        if (scanner.value.length >= 3 && now - scanner.startedAt < 1500) {
+          event.preventDefault();
+          applyScannedBarcode(scanner.value);
+        }
+        scanner.value = ''; scanner.startedAt = 0;
+        return;
+      }
+      if (typeof event.key !== 'string' || event.key.length !== 1) return;
+      if (!scanner.value || now - scanner.startedAt > 1500) {
+        scanner.value = event.key; scanner.startedAt = now;
+      } else {
+        scanner.value += event.key;
+      }
+      window.clearTimeout(scanner.timer);
+      scanner.timer = window.setTimeout(() => { scanner.value = ''; scanner.startedAt = 0; }, 1600);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => { window.removeEventListener('keydown', onKeyDown); window.clearTimeout(scanner.timer); };
+  }, [applyScannedBarcode]);
 
   async function addProduct(e){
     e.preventDefault();setError('');setNotice('');
+    const barcodeResult=validateBarcode(product.barcode);
+    if(!barcodeResult.valid){setError(barcodeResult.message);return;}
+    setBarcodeBusy(true);
     try{
-      const payload={...product,organization_id:membership.organization_id,name:product.name.trim(),category:product.category.trim()||null,buy_price:Number(product.buy_price),sell_price:Number(product.sell_price),mrp:product.mrp===''?null:Number(product.mrp),low_stock_threshold:product.low_stock_threshold===''?null:Number(product.low_stock_threshold)};
-      await read(sb.from('products').insert(payload));
-      setProduct({name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});setNotice('Product created.');await load();
-    }catch(e2){setError('Product could not be saved: '+e2.message);}
+      const barcode=barcodeResult.value||null;
+      if(barcode){
+        const matches=await read(sb.from('products').select('id,name').eq('organization_id',membership.organization_id).eq('barcode',barcode).limit(2));
+        const duplicate=matches?.find(row=>row.id!==product.id);
+        if(duplicate){setError(`Barcode already belongs to ${duplicate.name||'another product'} in this organization.`);return;}
+      }
+      const payload={...product,organization_id:membership.organization_id,name:product.name.trim(),category:product.category.trim()||null,buy_price:Number(product.buy_price),sell_price:Number(product.sell_price),mrp:product.mrp===''?null:Number(product.mrp),low_stock_threshold:product.low_stock_threshold===''?null:Number(product.low_stock_threshold),barcode};
+      delete payload.id;
+      if(product.id) await read(sb.from('products').update(payload).eq('id',product.id).eq('organization_id',membership.organization_id));
+      else await read(sb.from('products').insert(payload));
+      setProduct({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});setBarcodeMessage('');setNotice(product.id?'Product updated.':'Product created.');await load();
+    }catch(e2){
+      setError(e2.code==='23505'?'That barcode is already used by another product in this organization.':'Product could not be saved: '+e2.message);
+    } finally { setBarcodeBusy(false); }
   }
+
+  function editProduct(item) {
+    setProduct({ id:item.id, name:item.name||'', category:item.category||'', unit:item.unit||'piece', buy_price:item.buy_price??'', sell_price:item.sell_price??'', mrp:item.mrp??'', barcode:item.barcode||'', low_stock_threshold:item.low_stock_threshold??'' });
+    setTab('products'); setBarcodeMessage(''); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function generateBarcode() {
+    if(product.barcode && !window.confirm('Replace the existing barcode with a new internal barcode?')) return;
+    setProduct(current => ({ ...current, barcode:generateInternalBarcode(products.map(item=>item.barcode)) }));
+    setBarcodeMessage('Generated an internal Code 128 barcode. Save the product to keep it.');
+  }
+
+  const visibleProducts=useMemo(()=>{
+    const term=productSearch.trim().toLowerCase();
+    if(!term)return products;
+    return products.filter(item=>`${item.name||''} ${item.category||''} ${item.barcode||''}`.toLowerCase().includes(term));
+  },[products,productSearch]);
   async function addSupplier(e){
     e.preventDefault();setError('');setNotice('');
     try{await read(sb.from('suppliers').insert({...supplier,organization_id:membership.organization_id,active:true}));setSupplier({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});setNotice('Supplier created.');await load();}
@@ -107,21 +358,64 @@ export default function App() {
   const stockValue=useMemo(()=>products.reduce((n,p)=>n+Number(p.quantity||0)*Number(p.buy_price||0),0),[products]);
   const lowStock=products.filter(p=>Number(p.quantity||0)<=Number(p.low_stock_threshold??5));
   const isAdmin=isAdminRole(membership?.role);
+  const barcodeEnabled=!businessSetup.available || businessSetup.capabilities.barcode !== false;
+  const unitsEnabled=!businessSetup.available || businessSetup.capabilities.units !== false;
+  const [sidebarOpen,setSidebarOpen]=useState(false);
 
   if(!authReady)return <main><p>Loading authentication…</p></main>;
   if(!sb)return <main><section className="admin-card"><h1>Supabase configuration missing</h1><p>Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in your environment.</p></section></main>;
-  if(!session)return <Login darkMode={darkMode} onToggleTheme={toggleTheme}/>;
-  if(!membership)return <main><section className="admin-card"><h1>No organization access</h1><p className="hint">This account has no organization membership. Ask an organization owner to invite you.</p><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button>{error&&<p className="err">{error}</p>}</section></main>;
+  if(!session)return registrationOpen ? <Registration darkMode={darkMode} onToggleTheme={toggleTheme} onBack={()=>setRegistrationOpen(false)}/> : <Login darkMode={darkMode} onToggleTheme={toggleTheme} onRegister={()=>setRegistrationOpen(true)}/>;
+  if(!membershipReady)return <main><p>Loading organization access…</p></main>;
+  if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
 
-  const tabs=[['products','Products'],['suppliers','Suppliers'],['purchases','Purchases'],['stock','Stock control']];
-  return <main className="commercial-app">
-    <header className="page-header"><div><p className="mode">COMMERCIAL WORKSPACE · {membership.role.toUpperCase()}</p><h1>{org?.name||'Inventory'}</h1><p className="hint">{session.user.email}</p></div><div className="header-actions"><button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"} <span>{darkMode ? "Light" : "Dark"}</span></button><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button></div></header>
+  const tabs=[['products','Products','Catalogue','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchases','Purchase history','↗'],['stock','Stock control','Locations and movements','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business setup','Capabilities','⚙']];
+  const selectTab = next => { setTab(next); setSidebarOpen(false); };
+  const activeTab = tabs.find(item=>item[0]===tab) || tabs[0];
+  return <div className="commercial-shell">
+    <div className={`sidebar-backdrop ${sidebarOpen?'open':''}`} aria-hidden="true" onClick={()=>setSidebarOpen(false)} />
+    <aside className={`commercial-sidebar ${sidebarOpen?'open':''}`} aria-label="Primary navigation">
+      <div className="brand-lockup"><span className="brand-mark">CI</span><span><b>Commercial</b><small>Inventory OS</small></span></div>
+      <div className="workspace-switcher"><span className="workspace-dot" /> <span><small>Workspace</small><b>{org?.name||'Inventory'}</b></span></div>
+      <p className="nav-label">Workspace</p>
+      <nav className="workspace-nav">{tabs.map(([id,label,description,icon])=><button key={id} className={tab===id?'active':''} onClick={()=>selectTab(id)} aria-current={tab===id?'page':undefined}><span className="nav-symbol" aria-hidden="true">{icon}</span><span><b>{label}</b><small>{description}</small></span></button>)}</nav>
+      <div className="sidebar-footer"><span className="avatar">{(session.user.email||'U').slice(0,1).toUpperCase()}</span><span><b>{session.user.email}</b><small>{membership.role}</small></span><button className="icon-button" type="button" onClick={()=>sb.auth.signOut()} aria-label="Sign out">↪</button></div>
+    </aside>
+    <main className="commercial-app">
+      <div className="mobile-topbar"><button className="icon-button" type="button" onClick={()=>setSidebarOpen(true)} aria-label="Open navigation">☰</button><span className="mobile-title">Commercial Inventory</span><button className="icon-button" type="button" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div>
+    <header className="page-header"><div><p className="eyebrow">{activeTab[1]} / {activeTab[2]}</p><h1>{activeTab[1]}</h1><p className="hint">Manage your organization’s {activeTab[1].toLowerCase()} in one place.</p></div><div className="header-actions"><button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"} <span>{darkMode ? "Light" : "Dark"}</span></button><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button></div></header>
     <section className="totals"><div className="tot"><span>Products</span><b>{products.length}</b></div><div className="tot"><span>Stock valuation (buy price)</span><b>{money(stockValue)}</b></div><div className="tot profit"><span>Low-stock items</span><b>{lowStock.length}</b></div><div className="tot"><span>Suppliers</span><b>{suppliers.length}</b></div></section>
-    <nav className="tabs" aria-label="Inventory sections">{tabs.map(([id,label])=><button key={id} className={'tab '+(tab===id?'on':'')} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     {error&&<div className="notice bad">{error}</div>}{notice&&<div className="notice ok">{notice}</div>}{loading&&<p className="hint">Refreshing workspace…</p>}
+    {tab==='audits'&&<StockAuditSection organizationId={membership.organization_id} products={products} locations={locations} role={membership.role}/>}
+    {tab==='settings'&&<section className="panel business-setup-panel">
+      <div className="admin-card setup-intro"><p className="eyebrow">Organization settings</p><h2>Business setup</h2><p className="hint">Choose one primary business type, then tailor the inventory capabilities your team uses. Existing products remain unchanged.</p></div>
+      {!businessSetup.available&&<div className="notice">Business setup is ready for this workspace after the organization migration is applied. Until then, the existing inventory workflows remain available.</div>}
+      {businessSetup.available&&<form className="admin-card f" onSubmit={saveBusinessSetup}>
+        <h2>{businessSetup.completed?'Selected business type':'Choose your business type'}</h2>
+        {!businessSetup.completed?<div className="business-type-grid">{BUSINESS_TYPES.map(type=><button key={type.id} type="button" className={`business-type-card ${setupDraftType===type.id?'selected':''}`} onClick={()=>chooseBusinessType(type.id)} aria-pressed={setupDraftType===type.id}><b>{type.name}</b><span>{type.description}</span></button>)}</div>:<div className="selected-business-type"><b>{getBusinessType(businessSetup.businessType)?.name || 'Custom retail'}</b><span>{getBusinessType(businessSetup.businessType)?.description || 'Configured organization workflow'}</span><small>Business type changes are intentionally locked after setup. Contact an owner for a migration assessment.</small></div>}
+        <div className="capability-section"><h3>Enabled capabilities</h3><p className="hint">These settings control which supported fields and workflows appear in the product experience.</p><div className="capability-grid">{CAPABILITY_KEYS.map(key=><label key={key} className="capability-option"><input type="checkbox" checked={Boolean(setupDraftCapabilities[key])} onChange={event=>setSetupDraftCapabilities(current=>({...current,[key]:event.target.checked}))} /><span><b>{CAPABILITY_LABELS[key]}</b><small>{key==='barcode'?'Scan and search products by barcode.':key==='units'?'Track quantities using the product unit.':key==='batchTracking'?'Keep purchase batch references with inventory.':key==='expiryTracking'?'Capture expiry information where supported.':key==='serialNumbers'?'Reserve serial-level tracking for supported storage.':key==='warranty'?'Expose warranty workflow when persistence is available.':'Support product-level variants when configured.'}</small></span></label>)}</div></div>
+        {isAdmin?<button className="btn" type="submit" disabled={!setupDraftType || loading}>{loading?'Saving…':businessSetup.completed?'Save capabilities':'Confirm business setup'}</button>:<p className="hint">Only organization owners and admins can change setup.</p>}
+      </form>}
+    </section>}
     {tab==='products'&&<section className="panel">
-      {isAdmin&&<form className="admin-card f" onSubmit={addProduct}><h2>Add product</h2><div className="grid"><label>Name *<input value={product.name} onChange={e=>setProduct({...product,name:e.target.value})} required/></label><details className="advanced-fields"><summary>More product details</summary><div className="grid advanced-grid"><label>Category<input value={product.category} onChange={e=>setProduct({...product,category:e.target.value})}/></label><label>Unit<input value={product.unit} onChange={e=>setProduct({...product,unit:e.target.value})}/></label><label>Barcode<input value={product.barcode} onChange={e=>setProduct({...product,barcode:e.target.value})}/></label><label>Buy price ₹<input type="number" min="0" step="any" value={product.buy_price} onChange={e=>setProduct({...product,buy_price:e.target.value})} required/></label><label>Sell price ₹<input type="number" min="0" step="any" value={product.sell_price} onChange={e=>setProduct({...product,sell_price:e.target.value})} required/></label><label>MRP ₹<input type="number" min="0" step="any" value={product.mrp} onChange={e=>setProduct({...product,mrp:e.target.value})}/></label><label>Low-stock threshold<input type="number" min="0" step="any" value={product.low_stock_threshold} onChange={e=>setProduct({...product,low_stock_threshold:e.target.value})}/></label></div></details></div><button className="btn">Add product</button></form>}
-      <h2 className="sec">Product catalogue</h2><div className="wrap dt"><table><thead><tr><th>Product</th><th>Category</th><th>Barcode</th><th>Buy</th><th>Sell</th><th>Quantity</th></tr></thead><tbody>{products.map(p=><tr key={p.id}><td>{p.name}</td><td>{p.category||'—'}</td><td>{p.barcode||'—'}</td><td>{money(p.buy_price)}</td><td>{money(p.sell_price)}</td><td>{p.quantity} {p.unit}</td></tr>)}</tbody></table>{!products.length&&<p className="empty">No products yet. Add your first product above.</p>}</div>
+      {isAdmin&&<form className="admin-card f" onSubmit={addProduct} onKeyDown={e=>{if(e.key==='Enter'&&e.target.tagName!=='TEXTAREA'&&e.target.type!=='submit')e.preventDefault();}}>
+        <h2>{product.id?'Edit product':'Add product'}</h2>
+        <div className="grid">
+          <label>Name *<input value={product.name} onChange={e=>setProduct({...product,name:e.target.value})} required/></label>
+          {barcodeEnabled&&<label>Barcode (optional)<input value={product.barcode} onChange={e=>{setProduct({...product,barcode:e.target.value});setBarcodeMessage('');}} placeholder="Scan or enter manually" autoComplete="off"/></label>}
+          {barcodeEnabled&&<div className="row barcode-actions">
+            <button className="btn ghost small" type="button" onClick={()=>{setBarcodeMessage('');setCameraOpen(true);}}>Scan with camera</button>
+            <button className="btn ghost small" type="button" onClick={generateBarcode}>Generate internal Code 128</button>
+          </div>}
+          {barcodeEnabled&&barcodeMessage&&<p className="hint full">{barcodeMessage}</p>}
+          {barcodeEnabled&&cameraOpen&&<div className="full"><CameraBarcodeScanner onDetected={applyScannedBarcode} onClose={()=>setCameraOpen(false)}/></div>}
+          <details className="advanced-fields full"><summary>More product details</summary><div className="grid advanced-grid"><label>Category<input value={product.category} onChange={e=>setProduct({...product,category:e.target.value})}/></label>{unitsEnabled&&<label>Unit<input value={product.unit} onChange={e=>setProduct({...product,unit:e.target.value})}/></label>}<label>Buy price ₹<input type="number" min="0" step="any" value={product.buy_price} onChange={e=>setProduct({...product,buy_price:e.target.value})} required/></label><label>Sell price ₹<input type="number" min="0" step="any" value={product.sell_price} onChange={e=>setProduct({...product,sell_price:e.target.value})} required/></label><label>MRP ₹<input type="number" min="0" step="any" value={product.mrp} onChange={e=>setProduct({...product,mrp:e.target.value})}/></label><label>Low-stock threshold<input type="number" min="0" step="any" value={product.low_stock_threshold} onChange={e=>setProduct({...product,low_stock_threshold:e.target.value})}/></label></div></details>
+        </div>
+        {barcodeEnabled&&product.barcode && <BarcodePreview value={product.barcode} />}
+        <div className="row"><button className="btn" disabled={barcodeBusy}>{barcodeBusy?'Saving…':product.id?'Update product':'Add product'}</button>{product.id&&<button className="btn ghost" type="button" onClick={()=>setProduct({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''})}>Cancel edit</button>}</div>
+      </form>}
+      <h2 className="sec">Product catalogue</h2>
+      <div className="tools"><input type="search" value={productSearch} onChange={e=>setProductSearch(e.target.value)} placeholder="Search product, category or barcode" aria-label="Search products"/><button className="btn ghost small" type="button" onClick={load}>Refresh</button></div>
+      <div className="wrap dt product-table-wrap"><table className="product-table"><thead><tr><th>Product</th><th>Category</th><th>Barcode</th><th>Buy</th><th>Sell</th><th>Quantity</th><th>Actions</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td data-label="Product"><b>{p.name}</b></td><td data-label="Category">{p.category||'—'}</td><td data-label="Barcode">{p.barcode?<details><summary>{p.barcode}</summary><BarcodePreview value={p.barcode}/></details>:'—'}</td><td data-label="Buy">{money(p.buy_price)}</td><td data-label="Sell">{money(p.sell_price)}</td><td data-label="Quantity">{p.quantity} {p.unit}</td><td data-label="Actions">{isAdmin&&<button className="btn ghost small" type="button" onClick={()=>editProduct(p)}>Edit</button>}</td></tr>)}</tbody></table>{!visibleProducts.length&&<p className="empty">{productSearch?'No matching products.':'No products yet. Add your first product above.'}</p>}</div>
     </section>}
     {tab==='suppliers'&&<section className="panel">
       {isAdmin&&<form className="admin-card f" onSubmit={addSupplier}><h2>Add supplier</h2><div className="grid"><label>Name *<input value={supplier.name} onChange={e=>setSupplier({...supplier,name:e.target.value})} required/></label><label>Phone<input value={supplier.phone} onChange={e=>setSupplier({...supplier,phone:e.target.value})}/></label><details className="advanced-fields"><summary>Contact and tax details</summary><div className="grid advanced-grid"><label>Email<input type="email" value={supplier.email} onChange={e=>setSupplier({...supplier,email:e.target.value})}/></label><label>Contact person<input value={supplier.contact_person} onChange={e=>setSupplier({...supplier,contact_person:e.target.value})}/></label><label className="full">Address<input value={supplier.address} onChange={e=>setSupplier({...supplier,address:e.target.value})}/></label><label>GSTIN<input value={supplier.gstin} onChange={e=>setSupplier({...supplier,gstin:e.target.value})}/></label></div></details></div><button className="btn">Add supplier</button></form>}
@@ -136,5 +430,6 @@ export default function App() {
       <h2 className="sec">Stock by location</h2><div className="wrap dt"><table><thead><tr><th>Product</th><th>Location</th><th>Quantity</th></tr></thead><tbody>{balances.map((b,i)=><tr key={i}><td>{products.find(p=>p.id===b.product_id)?.name||'Product'}</td><td>{locations.find(l=>l.id===b.location_id)?.name||'Location'}</td><td>{b.quantity}</td></tr>)}</tbody></table></div>
     </section>}
     <footer className="hint" style={{marginTop:24}}>Data is isolated by organization and protected by Supabase Row Level Security.</footer>
-  </main>;
+    </main>
+  </div>;
 }

@@ -1,0 +1,114 @@
+Scope (read-only verification)
+Inspected (no file/db/migration changes, no SQL applied, no production connection):
+- Migrations: supabase/migrations/2026-11-16_suppliers_batches_restock.sql, 2026-11-16_suppliers_contact_fields.sql, 2026-11-18_stock_management.sql, 2026-11-30_restrict_tenant_helper_function_execution.sql, 2026-12-07_organization_authorization_hardening.sql, 2026-12-07_organization_business_setup.sql, 2026-12-07_product_barcodes.sql, 2026-12-07_user_onboarding.sql.
+- Frontend: src/App.js, src/CommercialApp.js, src/admin/StockSection.js, src/admin/PurchasesSection.js, src/AdminApp.js (stock wiring), src/lib/supabase.js.
+- Searches for organization_id, is_admin, RPC names/signature usage, stock policies.
+Limitation: “Deployed” DB signatures/policies could not be inspected (no DB connection). Findings below distinguish local migration definitions, migration grants, and frontend call signatures.
+1) Original migrations defining products.organization_id
+- Not found in this repo’s migrations. No migration in supabase/migrations/ contains alter table public.products ... organization_id / create table public.products.
+- Indirect evidence only:
+- 2026-12-07_product_barcodes.sql creates unique index products_organization_barcode_uidx on public.products (organization_id, barcode) ... (assumes products.organization_id exists).
+- CommercialApp.js filters/inserts products by organization_id (.eq('organization_id', membership.organization_id), insert includes organization_id).
+- Conclusion: product-to-organization schema origin is outside the inspected migration set (or missing from repo).
+2) Stock/balance/movement/location schemas (local migrations)
+From 2026-11-18_stock_management.sql:
+- stock_locations: id uuid PK default gen_random_uuid(), name text not null unique, is_system boolean not null default false, created_at timestamptz default now(), check(length(trim(name))>0).
+- stock_balances: product_id uuid not null FK products(id) on delete restrict, location_id uuid not null FK stock_locations(id) on delete restrict, quantity numeric not null default 0 check (quantity>=0), updated_at timestamptz default now(), PK (product_id, location_id).
+- stock_movements: id uuid PK, product_id uuid FK products(id) restrict, location_id uuid FK stock_locations(id) restrict, movement_type text check in ('opening','add','set','reconciliation'), quantity_delta numeric not null, quantity_before numeric >=0, quantity_after numeric >=0, reason text non-empty, request_id uuid null, created_at timestamptz default now().
+- Indexes: stock_balances(location_id,product_id), stock_movements(product_id,created_at desc), stock_movements(location_id,created_at desc), unique stock_movements(request_id,product_id,location_id) where request_id is not null.
+- Seed: ensures Unassigned system location; carries products.quantity>0 into Unassigned balance + opening movement; recomputes products.quantity as sum of balances.
+No organization_id column exists on these stock tables in inspected migrations.
+3) Foreign keys / relationships (current schema evidence)
+- stock_balances.product_id -> products.id (RESTRICT).
+- stock_balances.location_id -> stock_locations.id (RESTRICT).
+- stock_movements.product_id -> products.id (RESTRICT).
+- stock_movements.location_id -> stock_locations.id (RESTRICT).
+- purchase_batches.product_id -> products.id, purchase_batches.supplier_id -> suppliers.id (2026-11-16_suppliers_batches_restock.sql).
+- products.preferred_supplier_id -> suppliers.id (2026-11-16 migration).
+- No FK from stock tables to organizations.
+- Organization linkage exists indirectly only if products.organization_id exists (assumed by product barcode migration/CommercialApp, but product table definition not in repo). No location->organization FK.
+4) RLS policies on stock-related tables (inspected migrations)
+2026-11-18_stock_management.sql (creates stock RLS):
+- RLS enabled: stock_locations, stock_balances, stock_movements.
+- stock_locations_authenticated_read: SELECT to authenticated using (true).
+- stock_locations_admin_insert: INSERT to authenticated with check (public.is_admin()).
+- stock_balances_authenticated_read: SELECT to authenticated using (true).
+- stock_balances_admin_insert: INSERT to authenticated with check (public.is_admin()).
+- stock_balances_admin_update: UPDATE to authenticated using (public.is_admin()) with check (public.is_admin()).
+- stock_movements_authenticated_read: SELECT to authenticated using (true).
+- stock_movements_admin_insert: INSERT to authenticated with check (public.is_admin()).
+- Also replaces products update policy "Admins can update products" to public.is_admin().
+2026-12-07_organization_authorization_hardening.sql:
+- Revokes/re-grants table privileges (including stock tables) but does not drop/recreate stock RLS policies.
+- Grants: stock_locations select,insert; stock_balances select; stock_movements select to authenticated (note: it grants select only for balances/movements, but earlier migration granted insert/update too; net effect depends on apply order/state — cannot confirm deployed state).
+Older related policies (2026-11-16_suppliers_batches_restock.sql): suppliers/purchase_batches/shelf_batches use using (true) reads and public.is_admin() writes.
+5) Whether stock RLS policies properly isolate organizations
+Based on inspected repo migrations: No, not for stock tables.
+- Stock SELECT policies allow any authenticated user (using (true)).
+- Stock write policies require legacy public.is_admin() (JWT metadata claim), not organization membership/role.
+- No organization_id condition on stock_balances/movements/locations.
+- public.is_admin() is global (not tenant-scoped): returns true when JWT app/user metadata role is admin (2026-11-16_suppliers_batches_restock.sql).
+CommercialApp.js queries by organization_id for products/suppliers/purchases and by product IDs for balances/movements, but this is client-side filtering only; RLS as written does not enforce the same tenant boundary for stock tables.
+6) Exact local signatures / frontend-used signatures (deployed unknown)
+Local RPC definitions found (only in 2026-11-18_stock_management.sql):
+- public.apply_stock_adjustments(p_request_id uuid, p_adjustments jsonb, p_reason text) (3 args).
+- public.record_purchase(p_request_id uuid, p_product_id uuid, p_quantity numeric, p_buy_price numeric default null, p_supplier_id uuid default null, p_purchase_date date default current_date, p_invoice_no text default null, p_batch_number text default null, p_manufacturing_date date default null, p_expiry_date date default null, p_note text default null) (11 args).
+Frontend call signatures (actual code):
+- src/admin/StockSection.js:161,205 calls apply_stock_adjustments with {p_request_id, p_adjustments, p_reason} (matches 3-arg local definition).
+- src/admin/PurchasesSection.js:141 calls record_purchase with {p_request_id, p_product_id, ...} (matches 11-arg local definition, no org).
+- src/CommercialApp.js:353 calls apply_stock_adjustments with {p_organization_id, p_request_id, p_adjustments, p_reason} (4 args; does not match local definition).
+- src/CommercialApp.js:344 calls record_purchase with {p_organization_id, p_request_id, ...} (includes org arg; does not match local definition).
+- src/App.js currently routes to CommercialApp (not AdminApp/LedgerApp).
+Deployed signatures: cannot be verified from this workspace.
+7) Authorization hardening migration vs RPC signatures
+2026-12-07_organization_authorization_hardening.sql references/grants:
+- apply_stock_adjustments(uuid, uuid, jsonb, text) — 4-arg signature.
+- record_purchase(uuid, uuid, uuid, numeric, numeric, uuid, date, text, text, date, date, text) — 12-arg signature.
+This matches CommercialApp.js call shape (org-aware) but does not match the only RPC definitions present in repo (2026-11-18_stock_management.sql, 3-arg and 11-arg). The hardening migration does not redefine these RPC functions; it only revokes/grants execute.
+Result: repo migrations are internally inconsistent on stock/purchase RPC signatures (definition vs hardening grants). Actual deployed behavior is unverified.
+8) All uses of is_admin() (frontend code, SQL functions/policies)
+Frontend: src/lib/supabase.js exports isAdminUser() checking user.app_metadata?.role/user_metadata?.role for admin/super_admin and user.user_metadata?.is_admin === true || user.app_metadata?.is_admin === true (legacy fallback). No direct is_admin() SQL/RPC call from frontend.
+SQL (inspected migrations):
+- Defined: public.is_admin() in 2026-11-16_suppliers_batches_restock.sql (JWT app_metadata/user_metadata role/is_admin check).
+- Used in policies: suppliers/purchase_batches/product_shelf_batches admin write policies (2026-11-16_suppliers_batches_restock.sql); stock_locations/balances/movements admin write/update policies and products update policy (2026-11-18_stock_management.sql).
+- Used in RPCs: apply_stock_adjustments and record_purchase both require auth.uid() is null or not public.is_admin() (2026-11-18_stock_management.sql).
+- No has_org_role/is_org_member definitions found in repo; they are only referenced by later migrations (2026-11-30_restrict_tenant_helper_function_execution.sql, 2026-12-07_organization_authorization_hardening.sql).
+9) Can existing stock records be reliably associated with an organization through existing relationships?
+Partially, but not reliably enough by schema alone (from inspected repo):
+- stock_balances/stock_movements can be associated to a product (product_id FK). If products.organization_id exists and is correct, product gives an inferred organization for balance/movement rows.
+- stock_locations have no product FK and no organization_id. A location cannot be associated to an organization from current schema; location names are globally unique (name unique).
+- products.quantity is denormalized aggregate over all balances for a product (RPC recompute) — safe only if balances belong to same tenant as product.
+- Because product table schema (including org_id constraint/nullability) is missing from inspected migrations, and deployed data quality is unknown, association is not verifiable as reliable here.
+Current schema relationships (summary)
+- products (organization_id assumed, not defined in repo) 1---* stock_balances *---1 stock_locations
+- products 1---* stock_movements *---1 stock_locations
+- products 1---* purchase_batches *---? suppliers
+- No stock table -> organization FK. No location ownership table.
+Actual organization isolation behavior (from inspected code/migrations)
+- CommercialApp UI intent: org-scoped reads for products/suppliers/purchases (organization_id = membership.organization_id); stock balances/movements loaded by product IDs; location creation inserts organization_id.
+- Stock DB/RPC enforcement (local definitions): not org-scoped. RPCs authorize by global is_admin() and do not take/validate organization_id. Stock RLS policies are global-authenticated-read / global-admin-write.
+- Mismatch: active frontend passes org-aware RPC args that local RPC definitions do not accept.
+Cross-organization access risks
+1. Any authenticated user can read all stock balances/movements/locations (RLS using (true) in stock migration).
+2. Any JWT/admin-flagged user (global) can mutate stock across tenants via RPC/policies based on is_admin(), if org boundaries are intended.
+3. Location namespace collision/leakage: stock_locations.name is globally unique and location has no org owner; one tenant can block another by name, and reads are global.
+4. RPC signature drift can break stock operations in CommercialApp (calls 4-arg/12-arg variants not defined in repo) or, if deployed DB differs, create unreviewed behavior.
+5. Client-side filtering is not enforcement: CommercialApp filters balances/movements by product IDs it fetched, but underlying tables/RPCs/policies (as inspected) do not enforce tenant ownership.
+RPC signature discrepancies
+- apply_stock_adjustments: local def = 3 args (uuid,jsonb,text); hardening grant + CommercialApp call = 4 args (uuid,uuid,jsonb,text) with p_organization_id first.
+- record_purchase: local def = 11 args (uuid,uuid,numeric,...); hardening grant + CommercialApp call = 12 args with leading p_organization_id.
+- AdminApp/StockSection/PurchasesSection still call old signatures.
+- Hardening migration grants/ revokes but does not define the 4-arg/12-arg RPC bodies.
+Smallest safe database changes required before Stock Audit (recommendation, no SQL applied)
+Minimal/safe path depends on confirmed deployed schema; based on inspected evidence:
+1. Reconcile RPC source of truth first (smallest, mandatory): add/confirm one canonical org-aware definition for apply_stock_adjustments and record_purchase (matching active CommercialApp + hardening intent), including p_organization_id validation against has_org_role/is_org_member (or equivalent) and product/location ownership checks; keep a compatibility overload only if old clients must remain.
+2. Make stock RLS tenant-scoped without duplicating product org data unnecessarily: prefer policies that derive org via products.organization_id for stock_balances/stock_movements (and for inserts/updates require product+location belong to same org). This avoids adding organization_id to balances/movements if relationship is reliable.
+3. Fix stock_locations ownership (required): add organization_id (or equivalent ownership) to stock_locations + unique (organization_id, name)/system-location rule, because locations cannot be inferred via products and are currently global.
+4. Align privileges with RLS: ensure grants allow only operations needed by RPC/RLS path (and avoid conflicting broad/restrictive grants seen in hardening vs stock migration).
+5. Add audit tables/RPCs additively (stock_audits/stock_audit_items) referencing org/location/product and reusing apply_stock_adjustments semantics inside a single transaction.
+I would not add organization_id to stock_balances/stock_movements first unless product->org linkage is missing/unreliable; derive through product/location first to avoid denormalized duplication.
+Whether existing stock records need data migration
+- Stock balances/movements: possibly no column migration if every referenced product has a valid organization_id and tenant derivation through product is accepted; but this must be verified with data checks (orphan product_ids, null/mismatched product orgs). A backfill is only needed if adding denormalized org columns.
+- Stock locations: yes, data migration/planning needed before tenant-safe audit. Existing locations have no org ownership; existing rows must be assigned to the correct organization (or split/recreated) and the global unique-on-name constraint must be reworked.
+- RPC/signature alignment: may require migration/deploy coordination (not data migration) to avoid breaking active CommercialApp.
+- Unverifiable from repo alone: actual deployed data, nullability/integrity of products.organization_id, and presence of org helper function definitions. These checks should be done before any schema change.
