@@ -1,4 +1,4 @@
-export const SUPABASE_URL = 'https://jgnqxczcgzqydjkwtrqi.supabase.co';
+export const SUPABASE_URL = 'https://assvqqaktpvdchqnwvka.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_AfwTCbECHnCaGRDSI9S8fg_Ek_ioaSG';
 
 export const sb =
