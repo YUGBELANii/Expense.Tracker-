@@ -1,8 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import App from './App';
 
-test('renders the stock ledger home page', () => {
+test('shows setup guidance when Supabase environment variables are missing', () => {
   render(<App />);
-  expect(screen.getByRole('heading', { name: /stock ledger/i })).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: /admin panel/i })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /supabase configuration missing/i })).toBeInTheDocument();
+  expect(screen.getByText(/REACT_APP_SUPABASE_URL/)).toBeInTheDocument();
 });
