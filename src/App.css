@@ -1356,3 +1356,9 @@ body { overflow-x: hidden; }
   .commercial-app .product-mobile-heading .btn { min-height: 40px; }
   .commercial-app .product-mobile-meta { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* Fattakse business setup and bulk supplier assignment */
+.bulk-supplier-tools{display:grid;grid-template-columns:minmax(0,2fr) minmax(180px,1fr);gap:10px;margin:14px 0}.bulk-supplier-tools input,.bulk-supplier-tools select{min-width:0;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--input-bg);color:var(--ink)}
+.bulk-supplier-list{display:grid;gap:0;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}.bulk-supplier-product{display:flex;align-items:center;gap:12px;padding:12px;border-bottom:1px solid var(--line);color:var(--ink);cursor:pointer}.bulk-supplier-product:last-child{border-bottom:0}.bulk-supplier-product input{flex:0 0 auto;width:18px;height:18px}.bulk-supplier-product span{display:grid;min-width:0;gap:2px}.bulk-supplier-product b,.bulk-supplier-product small{overflow-wrap:anywhere}.bulk-supplier-product small{color:var(--muted)}.bulk-supplier-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 0}.bulk-supplier-footer>span{margin-right:auto;font-weight:700}.bulk-supplier-submit{display:flex;align-items:end}.business-setup-panel .grid label{min-width:0}.business-setup-panel input:disabled,.business-setup-panel textarea:disabled,.business-setup-panel select:disabled{opacity:.72;cursor:not-allowed}
+@media(max-width:640px){.bulk-supplier-tools{grid-template-columns:minmax(0,1fr)}.bulk-supplier-submit .btn{width:100%}.bulk-supplier-footer>span{flex-basis:100%}}
