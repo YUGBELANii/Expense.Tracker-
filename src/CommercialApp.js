@@ -173,10 +173,15 @@ export default function App() {
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
   const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
   const [supplierAssignment,setSupplierAssignment]=useState({product_id:'',supplier_id:''});
+  const [bulkSupplierSearch,setBulkSupplierSearch]=useState('');
+  const [bulkSupplierCategory,setBulkSupplierCategory]=useState('');
+  const [bulkSupplierIds,setBulkSupplierIds]=useState([]);
+  const [bulkSupplierId,setBulkSupplierId]=useState('');
+  const [bulkSupplierBusy,setBulkSupplierBusy]=useState(false);
   const [adjustment,setAdjustment]=useState({product_id:'',quantity:''});
   const [setupDraftType,setSetupDraftType]=useState('');
   const [setupDraftCapabilities,setSetupDraftCapabilities]=useState({});
-  const [profileDraft,setProfileDraft]=useState({ name:'', contact_email:'', contact_phone:'', address:'' });
+  const [profileDraft,setProfileDraft]=useState({ name:'', contact_email:'', contact_phone:'', address:'', logo_url:'', gstin:'', city:'', state:'', pincode:'', currency_code:'INR', financial_year_start:4, invoice_prefix:'INV-' });
   const [profileBusy,setProfileBusy]=useState(false);
 
   useEffect(()=>{
@@ -197,7 +202,7 @@ export default function App() {
       try{
         let rows;
         try {
-          rows=await timeout(read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id)),'Organization access');
+          rows=await timeout(read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address,logo_url,gstin,city,state,pincode,currency_code,financial_year_start,invoice_prefix,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id)),'Organization access');
         } catch (extendedError) {
           if (/timed out/i.test(extendedError.message)) throw extendedError;
           rows=await timeout(read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address)').eq('user_id',session.user.id)),'Organization access');
@@ -208,7 +213,7 @@ export default function App() {
         if(row){
           setMembership(row);setOrg(row.organizations);
           const organization = row.organizations || {};
-          setProfileDraft({ name:organization.name || '', contact_email:organization.contact_email || '', contact_phone:organization.contact_phone || '', address:organization.address || '' });
+          setProfileDraft({ name:organization.name || '', contact_email:organization.contact_email || '', contact_phone:organization.contact_phone || '', address:organization.address || '', logo_url:organization.logo_url || '', gstin:organization.gstin || '', city:organization.city || '', state:organization.state || '', pincode:organization.pincode || '', currency_code:organization.currency_code || 'INR', financial_year_start:organization.financial_year_start || 4, invoice_prefix:organization.invoice_prefix || 'INV-' });
           setBusinessSetup({
             businessType: organization.business_type || '',
             completed: organization.business_setup_completed === true,
@@ -256,10 +261,12 @@ export default function App() {
     if (!type) return;
     setError(''); setNotice(''); setLoading(true);
     try {
+      const selectedType = businessSetup.completed ? businessSetup.businessType : setupDraftType;
       const capabilities = normalizeCapabilities(setupDraftCapabilities, type.capabilities);
-      await read(sb.from('organizations').update({ business_type: setupDraftType, business_setup_completed: true, capabilities }).eq('id', membership.organization_id));
-      setBusinessSetup({ businessType: setupDraftType, completed: true, capabilities, available: true });
-      setOrg(current => ({ ...current, business_type: setupDraftType, business_setup_completed: true, capabilities }));
+      const payload = businessSetup.completed ? { capabilities } : { business_type: selectedType, business_setup_completed: true, capabilities };
+      await read(sb.from('organizations').update(payload).eq('id', membership.organization_id));
+      setBusinessSetup({ businessType: selectedType, completed: true, capabilities, available: true });
+      setOrg(current => ({ ...current, ...payload }));
       setNotice('Business setup saved. Your product workflow now follows these capabilities.');
     } catch (e) {
       setError('Business setup could not be saved: ' + e.message);
@@ -273,14 +280,16 @@ export default function App() {
     setError(''); setNotice(''); setProfileBusy(true);
     try {
       const payload = {
-        name,
-        contact_email: profileDraft.contact_email.trim() || null,
-        contact_phone: profileDraft.contact_phone.trim() || null,
-        address: profileDraft.address.trim() || null
+        name, contact_email: profileDraft.contact_email.trim() || null,
+        contact_phone: profileDraft.contact_phone.trim() || null, address: profileDraft.address.trim() || null,
+        logo_url: profileDraft.logo_url.trim() || null, gstin: profileDraft.gstin.trim().toUpperCase() || null,
+        city: profileDraft.city.trim() || null, state: profileDraft.state.trim() || null, pincode: profileDraft.pincode.trim() || null,
+        currency_code: profileDraft.currency_code, financial_year_start: Number(profileDraft.financial_year_start),
+        invoice_prefix: profileDraft.invoice_prefix.trim() || 'INV-'
       };
       await read(sb.from('organizations').update(payload).eq('id', membership.organization_id));
       setOrg(current => ({ ...current, ...payload }));
-      setProfileDraft({ name, contact_email: payload.contact_email || '', contact_phone: payload.contact_phone || '', address: payload.address || '' });
+      setProfileDraft({ ...profileDraft, name, contact_email: payload.contact_email || '', contact_phone: payload.contact_phone || '', address: payload.address || '' });
       setNotice('Business profile updated.');
     } catch (e) {
       setError('Business profile could not be saved: ' + e.message);
@@ -392,6 +401,18 @@ export default function App() {
       await load();
     }catch(e2){setError('Supplier assignment failed: '+e2.message);}
   }
+  async function saveBulkSupplierAssignment(e){
+    e.preventDefault(); setError(''); setNotice('');
+    if(!bulkSupplierIds.length){setError('Select at least one product.');return;}
+    setBulkSupplierBusy(true);
+    try{
+      await read(sb.from('products').update({preferred_supplier_id:bulkSupplierId||null}).in('id',bulkSupplierIds).eq('organization_id',membership.organization_id));
+      const count=bulkSupplierIds.length; setBulkSupplierIds([]);
+      setNotice((bulkSupplierId?'Preferred supplier assigned to ':'Preferred supplier cleared from ')+count+' products.');
+      await load();
+    }catch(e2){setError('Bulk supplier assignment failed: '+e2.message);}
+    finally{setBulkSupplierBusy(false);}
+  }
   async function savePurchase(e){
     e.preventDefault();setError('');setNotice('');
     if(!purchase.product_id||!purchase.quantity||Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
@@ -426,7 +447,7 @@ export default function App() {
   if(!session)return registrationOpen ? <Registration darkMode={darkMode} onToggleTheme={toggleTheme} onBack={()=>setRegistrationOpen(false)}/> : <Login darkMode={darkMode} onToggleTheme={toggleTheme} onRegister={()=>setRegistrationOpen(true)}/>;
   if(!membershipReady)return <main className="access-loading"><div className="access-skeleton" aria-hidden="true"><i/><i/><i/></div><p>Connecting to your workspace…</p><small>Checking your organization membership</small></main>;
   if(membershipError)return <main className="access-loading"><section className="admin-card"><h1>We couldn't load your workspace</h1><p>{membershipError}</p><p className="hint">Your data has not been changed. Check your connection and try again.</p><button className="btn" type="button" onClick={()=>setMembershipAttempt(value=>value+1)}>Retry connection</button><button className="btn ghost" type="button" onClick={()=>sb.auth.signOut()}>Sign out</button></section></main>;
-  if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setProfileDraft({name:organization.name || '',contact_email:organization.contact_email || '',contact_phone:organization.contact_phone || '',address:organization.address || ''});setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
+  if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setProfileDraft({ name:organization.name || '', contact_email:organization.contact_email || '', contact_phone:organization.contact_phone || '', address:organization.address || '', logo_url:organization.logo_url || '', gstin:organization.gstin || '', city:organization.city || '', state:organization.state || '', pincode:organization.pincode || '', currency_code:organization.currency_code || 'INR', financial_year_start:organization.financial_year_start || 4, invoice_prefix:organization.invoice_prefix || 'INV-' });setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
 
   const canMakeSales=['owner','admin','staff'].includes(membership.role);
   const tabs=[['products','Products','Catalogue and opening stock','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchase history','Invoices and supplier costs','↗'],['stock','Stock control','Quantity and units','◫'],['audits','Stock audits','Count and reconcile','✓'],...(canMakeSales?[['sales','Sales & billing','Counter sales and invoices','₹']]:[]),['settings','Business settings','Profile & setup','⚙']];
@@ -435,14 +456,14 @@ export default function App() {
   return <div className="commercial-shell">
     <div className={`sidebar-backdrop ${sidebarOpen?'open':''}`} aria-hidden="true" onClick={()=>setSidebarOpen(false)} />
     <aside className={`commercial-sidebar ${sidebarOpen?'open':''}`} aria-label="Primary navigation">
-      <div className="brand-lockup"><span className="brand-mark">CI</span><span><b>Commercial</b><small>Inventory OS</small></span></div>
+      <div className="brand-lockup"><span className="brand-mark">F</span><span><b>Fattakse</b><small>Business OS</small></span></div>
       <div className="workspace-switcher"><span className="workspace-dot" /> <span><small>Workspace</small><b>{org?.name||'Inventory'}</b></span></div>
       <p className="nav-label">Workspace</p>
       <nav className="workspace-nav">{tabs.map(([id,label,description,icon])=><button key={id} className={tab===id?'active':''} onClick={()=>selectTab(id)} aria-current={tab===id?'page':undefined}><span className="nav-symbol" aria-hidden="true">{icon}</span><span><b>{label}</b><small>{description}</small></span></button>)}</nav>
       <div className="sidebar-footer"><span className="avatar">{(session.user.email||'U').slice(0,1).toUpperCase()}</span><span><b>{session.user.email}</b><small>{membership.role}</small></span><button className="icon-button" type="button" onClick={()=>sb.auth.signOut()} aria-label="Sign out">↪</button></div>
     </aside>
     <main className="commercial-app">
-      <div className="mobile-topbar"><button className="icon-button" type="button" onClick={()=>setSidebarOpen(true)} aria-label="Open navigation">☰</button><span className="mobile-title">Commercial Inventory</span><button className="icon-button" type="button" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div>
+      <div className="mobile-topbar"><button className="icon-button" type="button" onClick={()=>setSidebarOpen(true)} aria-label="Open navigation">☰</button><span className="mobile-title">Fattakse</span><button className="icon-button" type="button" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div>
     <header className="page-header"><div><p className="eyebrow">{activeTab[1]} / {activeTab[2]}</p><h1>{activeTab[1]}</h1><p className="hint">Manage your organization’s {activeTab[1].toLowerCase()} in one place.</p></div><div className="header-actions"><button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"} <span>{darkMode ? "Light" : "Dark"}</span></button><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button></div></header>
     <section className="totals"><div className="tot"><span>Products</span><b>{products.length}</b></div><div className="tot"><span>Stock valuation (buy price)</span><b>{money(stockValue)}</b></div><div className="tot profit"><span>Low-stock items</span><b>{lowStock.length}</b></div><div className="tot"><span>Suppliers</span><b>{suppliers.length}</b></div></section>
     {error&&<div className="notice bad">{error}</div>}{notice&&<div className="notice ok">{notice}</div>}{loading&&<p className="hint">Refreshing workspace…</p>}
@@ -456,16 +477,24 @@ export default function App() {
           <label className="full">Business name *<input value={profileDraft.name} onChange={event=>setProfileDraft(current=>({...current,name:event.target.value}))} minLength="2" maxLength="120" required disabled={!isAdmin}/></label>
           <label>Business email<input type="email" value={profileDraft.contact_email} onChange={event=>setProfileDraft(current=>({...current,contact_email:event.target.value}))} maxLength="254" placeholder="contact@business.com" disabled={!isAdmin}/></label>
           <label>Business phone<input type="tel" value={profileDraft.contact_phone} onChange={event=>setProfileDraft(current=>({...current,contact_phone:event.target.value}))} maxLength="30" placeholder="Contact number" disabled={!isAdmin}/></label>
-          <label className="full">Business address<textarea rows="3" value={profileDraft.address} onChange={event=>setProfileDraft(current=>({...current,address:event.target.value}))} maxLength="500" placeholder="Shop / office address" disabled={!isAdmin}/></label>
+          <label className="full">Business logo URL<input type="url" value={profileDraft.logo_url} onChange={event=>setProfileDraft(current=>({...current,logo_url:event.target.value}))} placeholder="https://… (optional)" disabled={!isAdmin}/></label>
+          <label className="full">Business address<textarea rows="2" value={profileDraft.address} onChange={event=>setProfileDraft(current=>({...current,address:event.target.value}))} maxLength="500" placeholder="Street / shop address" disabled={!isAdmin}/></label>
+          <label>City<input value={profileDraft.city} onChange={event=>setProfileDraft(current=>({...current,city:event.target.value}))} maxLength="100" disabled={!isAdmin}/></label>
+          <label>State<input value={profileDraft.state} onChange={event=>setProfileDraft(current=>({...current,state:event.target.value}))} maxLength="100" disabled={!isAdmin}/></label>
+          <label>PIN code<input inputMode="numeric" pattern="[0-9]{6}" value={profileDraft.pincode} onChange={event=>setProfileDraft(current=>({...current,pincode:event.target.value}))} maxLength="6" disabled={!isAdmin}/></label>
+          <label>GSTIN<input value={profileDraft.gstin} onChange={event=>setProfileDraft(current=>({...current,gstin:event.target.value.toUpperCase()}))} maxLength="15" pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]" placeholder="Optional" disabled={!isAdmin}/></label>
+          <label>Currency<select value={profileDraft.currency_code} onChange={event=>setProfileDraft(current=>({...current,currency_code:event.target.value}))} disabled={!isAdmin}><option value="INR">INR — Indian Rupee</option><option value="USD">USD — US Dollar</option><option value="AED">AED — UAE Dirham</option></select></label>
+          <label>Financial year starts<select value={profileDraft.financial_year_start} onChange={event=>setProfileDraft(current=>({...current,financial_year_start:Number(event.target.value)}))} disabled={!isAdmin}><option value={1}>January</option><option value={4}>April</option><option value={7}>July</option><option value={10}>October</option></select></label>
+          <label>Invoice prefix<input value={profileDraft.invoice_prefix} onChange={event=>setProfileDraft(current=>({...current,invoice_prefix:event.target.value}))} maxLength="12" placeholder="INV-" disabled={!isAdmin}/></label>
         </div>
         {isAdmin?<button className="btn" type="submit" disabled={profileBusy || loading}>{profileBusy?'Saving profile…':'Save business profile'}</button>:<p className="hint">Only organization owners and admins can edit business information.</p>}
       </form>
-      <div className="admin-card setup-intro"><p className="eyebrow">Inventory configuration</p><h2>Business type & capabilities</h2><p className="hint">Choose one primary business type, then tailor the inventory capabilities your team uses. Existing products remain unchanged.</p></div>
+      <div className="admin-card setup-intro"><p className="eyebrow">Inventory configuration</p><h2>Business type & capabilities</h2><p className="hint">Choose one primary business type during initial setup. It is locked afterward; supported capabilities can be managed by organization admins.</p></div>
       {!businessSetup.available&&<div className="notice">Business setup is ready for this workspace after the organization migration is applied. Until then, the existing inventory workflows remain available.</div>}
       {businessSetup.available&&<form className="admin-card f" onSubmit={saveBusinessSetup}>
         <h2>{businessSetup.completed?'Selected business type':'Choose your business type'}</h2>
-        {!businessSetup.completed?<div className="business-type-grid">{BUSINESS_TYPES.map(type=><button key={type.id} type="button" className={`business-type-card ${setupDraftType===type.id?'selected':''}`} onClick={()=>chooseBusinessType(type.id)} aria-pressed={setupDraftType===type.id}><b>{type.name}</b><span>{type.description}</span></button>)}</div>:<div className="selected-business-type"><b>{getBusinessType(businessSetup.businessType)?.name || 'Custom retail'}</b><span>{getBusinessType(businessSetup.businessType)?.description || 'Configured organization workflow'}</span><small>Business type changes are intentionally locked after setup. Contact an owner for a migration assessment.</small></div>}
-        <div className="capability-section"><h3>Enabled capabilities</h3><p className="hint">These settings control which supported fields and workflows appear in the product experience.</p><div className="capability-grid">{CAPABILITY_KEYS.map(key=><label key={key} className="capability-option"><input type="checkbox" checked={Boolean(setupDraftCapabilities[key])} onChange={event=>setSetupDraftCapabilities(current=>({...current,[key]:event.target.checked}))} /><span><b>{CAPABILITY_LABELS[key]}</b><small>{key==='barcode'?'Scan and search products by barcode.':key==='units'?'Track quantities using the product unit.':key==='batchTracking'?'Keep purchase batch references with inventory.':key==='expiryTracking'?'Capture expiry information where supported.':key==='serialNumbers'?'Reserve serial-level tracking for supported storage.':key==='warranty'?'Expose warranty workflow when persistence is available.':'Support product-level variants when configured.'}</small></span></label>)}</div></div>
+        {!businessSetup.completed?<div className="business-type-grid">{BUSINESS_TYPES.map(type=><button key={type.id} type="button" className={`business-type-card ${setupDraftType===type.id?'selected':''}`} onClick={()=>chooseBusinessType(type.id)} aria-pressed={setupDraftType===type.id}><b>{type.name}</b><span>{type.description}</span></button>)}</div>:<div className="selected-business-type"><b>{getBusinessType(businessSetup.businessType)?.name || 'Custom retail'}</b><span>{getBusinessType(businessSetup.businessType)?.description || 'Configured organization workflow'}</span><small>Business type is locked after initial setup. A change requires a platform-admin review because it may affect workflows and data.</small></div>}
+        <div className="capability-section"><h3>Enabled capabilities</h3><p className="hint">Organization owners and admins can manage supported capabilities. New or restricted capabilities require platform-admin approval.</p><div className="capability-grid">{CAPABILITY_KEYS.map(key=><label key={key} className="capability-option"><input type="checkbox" checked={Boolean(setupDraftCapabilities[key])} onChange={event=>setSetupDraftCapabilities(current=>({...current,[key]:event.target.checked}))} /><span><b>{CAPABILITY_LABELS[key]}</b><small>{key==='barcode'?'Scan and search products by barcode.':key==='units'?'Track quantities using the product unit.':key==='batchTracking'?'Keep purchase batch references with inventory.':key==='expiryTracking'?'Capture expiry information where supported.':key==='serialNumbers'?'Reserve serial-level tracking for supported storage.':key==='warranty'?'Expose warranty workflow when persistence is available.':'Support product-level variants when configured.'}</small></span></label>)}</div></div>
         {isAdmin?<button className="btn" type="submit" disabled={!setupDraftType || loading}>{loading?'Saving…':businessSetup.completed?'Save capabilities':'Confirm business setup'}</button>:<p className="hint">Only organization owners and admins can change setup.</p>}
       </form>}
     </section>}
@@ -526,7 +555,14 @@ export default function App() {
     </section>}
     {tab==='suppliers'&&<section className="panel">
       {isAdmin&&<form className="admin-card f" onSubmit={addSupplier}><h2>Add supplier</h2><div className="grid"><label>Name *<input value={supplier.name} onChange={e=>setSupplier({...supplier,name:e.target.value})} required/></label><label>Phone<input value={supplier.phone} onChange={e=>setSupplier({...supplier,phone:e.target.value})}/></label><details className="advanced-fields"><summary>Contact and tax details</summary><div className="grid advanced-grid"><label>Email<input type="email" value={supplier.email} onChange={e=>setSupplier({...supplier,email:e.target.value})}/></label><label>Contact person<input value={supplier.contact_person} onChange={e=>setSupplier({...supplier,contact_person:e.target.value})}/></label><label className="full">Address<input value={supplier.address} onChange={e=>setSupplier({...supplier,address:e.target.value})}/></label><label>GSTIN<input value={supplier.gstin} onChange={e=>setSupplier({...supplier,gstin:e.target.value})}/></label></div></details></div><button className="btn">Add supplier</button></form>}
-      {isAdmin&&<form className="admin-card f supplier-assignment-form" onSubmit={assignSupplierToProduct}><p className="eyebrow">Product relationships</p><h2>Assign preferred supplier</h2><p className="hint">Choose the usual supplier for each product. You can still record a different supplier on an individual purchase.</p><div className="grid"><label>Product<select value={supplierAssignment.product_id} onChange={e=>{const p=products.find(item=>item.id===e.target.value);setSupplierAssignment({product_id:e.target.value,supplier_id:p?.preferred_supplier_id||''});}} required><option value="">Choose product</option>{products.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Preferred supplier<select value={supplierAssignment.supplier_id} onChange={e=>setSupplierAssignment({...supplierAssignment,supplier_id:e.target.value})}><option value="">No preferred supplier</option>{suppliers.filter(item=>item.active||item.id===supplierAssignment.supplier_id).map(item=><option key={item.id} value={item.id}>{item.name}{item.active?'':' (archived)'}</option>)}</select></label></div><button className="btn">Save supplier assignment</button></form>}
+      {isAdmin&&<form className="admin-card f supplier-assignment-form" onSubmit={saveBulkSupplierAssignment}>
+        <p className="eyebrow">Product relationships</p><h2>Bulk product supplier assigner</h2>
+        <p className="hint">Search, filter and select products, then assign one preferred supplier. This does not change stock or purchase history.</p>
+        <div className="bulk-supplier-tools"><input type="search" value={bulkSupplierSearch} onChange={e=>setBulkSupplierSearch(e.target.value)} placeholder="Search product name or barcode" aria-label="Search products"/><select value={bulkSupplierCategory} onChange={e=>setBulkSupplierCategory(e.target.value)}><option value="">All categories</option>{[...new Set(products.map(item=>item.category).filter(Boolean))].sort().map(category=><option key={category} value={category}>{category}</option>)}</select></div>
+        <div className="bulk-supplier-list">{products.filter(item=>(!bulkSupplierCategory||item.category===bulkSupplierCategory)&&(!bulkSupplierSearch.trim()||[item.name,item.barcode,item.category].filter(Boolean).join(' ').toLowerCase().includes(bulkSupplierSearch.trim().toLowerCase()))).map(item=><label className="bulk-supplier-product" key={item.id}><input type="checkbox" checked={bulkSupplierIds.includes(item.id)} onChange={e=>setBulkSupplierIds(current=>e.target.checked?[...current,item.id]:current.filter(id=>id!==item.id))}/><span><b>{item.name}</b><small>{item.category||'Uncategorised'} · Current: {suppliers.find(s=>s.id===item.preferred_supplier_id)?.name||'No preferred supplier'}</small></span></label>)}{!products.length&&<p className="empty">Add products before assigning suppliers.</p>}</div>
+        <div className="bulk-supplier-footer"><span>{bulkSupplierIds.length} selected</span><button className="btn ghost small" type="button" onClick={()=>{const visible=products.filter(item=>(!bulkSupplierCategory||item.category===bulkSupplierCategory)&&(!bulkSupplierSearch.trim()||[item.name,item.barcode,item.category].filter(Boolean).join(' ').toLowerCase().includes(bulkSupplierSearch.trim().toLowerCase()))).map(item=>item.id);setBulkSupplierIds(current=>[...new Set([...current,...visible])]);}}>Select filtered</button><button className="btn ghost small" type="button" onClick={()=>setBulkSupplierIds([])}>Clear selection</button></div>
+        <div className="grid"><label>Preferred supplier<select value={bulkSupplierId} onChange={e=>setBulkSupplierId(e.target.value)}><option value="">Clear preferred supplier</option>{suppliers.filter(item=>item.active).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="bulk-supplier-submit"><button className="btn" disabled={bulkSupplierBusy||!bulkSupplierIds.length}>{bulkSupplierBusy?'Saving assignments…':'Assign to '+bulkSupplierIds.length+' products'}</button></div></div>
+      </form>}
       <h2 className="sec">Supplier directory</h2><div className="wrap dt"><table><thead><tr><th>Supplier</th><th>Phone</th><th>Products assigned</th><th>Status</th></tr></thead><tbody>{suppliers.map(item=><tr key={item.id}><td><b>{item.name}</b><div className="hint">{item.email||item.contact_person||'—'}</div></td><td>{item.phone||'—'}</td><td>{products.filter(p=>p.preferred_supplier_id===item.id).map(p=>p.name).join(', ')||'—'}</td><td>{item.active?'Active':'Archived'}</td></tr>)}</tbody></table></div>
     </section>}
     {tab==='purchases'&&<section className="panel">
