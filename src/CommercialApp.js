@@ -159,18 +159,19 @@ export default function App() {
   const [membershipAttempt,setMembershipAttempt]=useState(0);
   const [businessSetup,setBusinessSetup]=useState({ businessType:'', completed:false, capabilities:{}, available:true });
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
-  const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
+  const [locations,setLocations]=useState([]), [purchases,setPurchases]=useState([]);
   const [loading,setLoading]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('');
-  const [product,setProduct]=useState({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
+  const [product,setProduct]=useState({id:null,name:'',category:'',unit:'piece',pack_size:'',quantity:'0',preferred_supplier_id:'',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
   const [productSearch,setProductSearch]=useState('');
   const [barcodeMessage,setBarcodeMessage]=useState('');
   const [barcodeBusy,setBarcodeBusy]=useState(false);
   const [cameraOpen,setCameraOpen]=useState(false);
   const scannerBufferRef=useRef({ value:'', startedAt:0, timer:null });
-  const receiveRequestIdRef=useRef(null);
+  const purchaseRequestIdRef=useRef(null);
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
-  const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),location_id:'',invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
-  const [adjustment,setAdjustment]=useState({product_id:'',location_id:'',mode:'add',quantity:'',reason:''});
+  const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
+  const [supplierAssignment,setSupplierAssignment]=useState({product_id:'',supplier_id:''});
+  const [adjustment,setAdjustment]=useState({product_id:'',quantity:''});
   const [setupDraftType,setSetupDraftType]=useState('');
   const [setupDraftCapabilities,setSetupDraftCapabilities]=useState({});
   const [profileDraft,setProfileDraft]=useState({ name:'', contact_email:'', contact_phone:'', address:'' });
@@ -227,15 +228,14 @@ export default function App() {
     setLoading(true);setError('');
     const orgId=membership.organization_id;
     try{
-      const [p,s,l,b,pu]=await Promise.all([
+      const [p,s,l,pu]=await Promise.all([
         read(sb.from('products').select('*').eq('organization_id',orgId).order('name')),
         read(sb.from('suppliers').select('*').eq('organization_id',orgId).order('name')),
         read(sb.from('stock_locations').select('*').eq('organization_id',orgId).order('name')),
-        read(sb.from('stock_balances').select('product_id,location_id,quantity').eq('organization_id',orgId)),
         read(sb.from('purchase_batches').select('*,products(name,unit),suppliers(name)').eq('organization_id',orgId).order('purchase_date',{ascending:false}).limit(200))
       ]);
-      setProducts(p||[]);setSuppliers(s||[]);setLocations(l||[]);setBalances(b||[]);setPurchases(pu||[]);
-      setAdjustment(a=>({...a,location_id:a.location_id||l?.[0]?.id||''}));
+      setProducts(p||[]);setSuppliers(s||[]);setLocations(l||[]);setPurchases(pu||[]);
+      setSupplierAssignment(current=>{const selected=p?.find(item=>item.id===current.product_id)||p?.[0];const sameProduct=selected?.id===current.product_id;return {...current,product_id:selected?.id||'',supplier_id:sameProduct?current.supplier_id:(selected?.preferred_supplier_id||'')};});
     }catch(e){setError('Could not load workspace data: '+e.message);}
     finally{setLoading(false);}
   },[membership]);
@@ -330,6 +330,8 @@ export default function App() {
     e.preventDefault();setError('');setNotice('');
     const barcodeResult=validateBarcode(product.barcode);
     if(!barcodeResult.valid){setError(barcodeResult.message);return;}
+    const openingQuantity=Number(product.quantity||0);
+    if(!Number.isFinite(openingQuantity)||openingQuantity<0){setError('Opening stock must be zero or greater.');return;}
     setBarcodeBusy(true);
     try{
       const barcode=barcodeResult.value||null;
@@ -338,19 +340,29 @@ export default function App() {
         const duplicate=matches?.find(row=>row.id!==product.id);
         if(duplicate){setError(`Barcode already belongs to ${duplicate.name||'another product'} in this organization.`);return;}
       }
-      const payload={...product,organization_id:membership.organization_id,name:product.name.trim(),category:product.category.trim()||null,buy_price:Number(product.buy_price),sell_price:Number(product.sell_price),mrp:product.mrp===''?null:Number(product.mrp),low_stock_threshold:product.low_stock_threshold===''?null:Number(product.low_stock_threshold),barcode};
-      delete payload.id;
-      if(product.id) await read(sb.from('products').update(payload).eq('id',product.id).eq('organization_id',membership.organization_id));
-      else await read(sb.from('products').insert(payload));
-      setProduct({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});setBarcodeMessage('');setNotice(product.id?'Product updated.':'Product created.');await load();
+      const payload={...product,organization_id:membership.organization_id,name:product.name.trim(),category:product.category.trim()||null,unit:product.unit.trim()||'piece',pack_size:product.pack_size.trim()||null,buy_price:Number(product.buy_price),sell_price:Number(product.sell_price),mrp:product.mrp===''?null:Number(product.mrp),low_stock_threshold:product.low_stock_threshold===''?null:Number(product.low_stock_threshold),preferred_supplier_id:product.preferred_supplier_id||null,barcode};
+      delete payload.id;delete payload.quantity;
+      let saved;
+      if(product.id){
+        await read(sb.from('products').update(payload).eq('id',product.id).eq('organization_id',membership.organization_id));
+        saved={id:product.id};
+      }else{
+        saved=await read(sb.from('products').insert({...payload,quantity:0}).select('id').single());
+      }
+      const inventoryLocation=locations.find(location=>location.is_system&&location.name==='Inventory');
+      if(!inventoryLocation)throw new Error('Inventory setup is missing. Refresh the workspace or contact an administrator.');
+      await read(sb.rpc('apply_stock_adjustments',{p_organization_id:membership.organization_id,p_request_id:uid(),p_adjustments:[{product_id:saved.id,location_id:inventoryLocation.id,mode:'set',quantity:openingQuantity}],p_reason:product.id?'Product quantity updated':'Opening stock'}));
+      setProduct({id:null,name:'',category:'',unit:'piece',pack_size:'',quantity:'0',preferred_supplier_id:'',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
+      setBarcodeMessage('');setNotice(product.id?'Product updated.':'Product created.');await load();
     }catch(e2){
       setError(e2.code==='23505'?'That barcode is already used by another product in this organization.':'Product could not be saved: '+e2.message);
+      await load();
     } finally { setBarcodeBusy(false); }
   }
 
   function editProduct(item) {
-    setProduct({ id:item.id, name:item.name||'', category:item.category||'', unit:item.unit||'piece', buy_price:item.buy_price??'', sell_price:item.sell_price??'', mrp:item.mrp??'', barcode:item.barcode||'', low_stock_threshold:item.low_stock_threshold??'' });
-    setTab('products'); setBarcodeMessage(''); window.scrollTo({ top: 0, behavior: 'smooth' });
+    setProduct({id:item.id,name:item.name||'',category:item.category||'',unit:item.unit||'piece',pack_size:item.pack_size||'',quantity:String(item.quantity??0),preferred_supplier_id:item.preferred_supplier_id||'',buy_price:item.buy_price??'',sell_price:item.sell_price??'',mrp:item.mrp??'',barcode:item.barcode||'',low_stock_threshold:item.low_stock_threshold??''});
+    setTab('products');setBarcodeMessage('');window.scrollTo({top:0,behavior:'smooth'});
   }
 
   function generateBarcode() {
@@ -369,27 +381,36 @@ export default function App() {
     try{await read(sb.from('suppliers').insert({...supplier,organization_id:membership.organization_id,active:true}));setSupplier({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});setNotice('Supplier created.');await load();}
     catch(e2){setError('Supplier could not be saved: '+e2.message);}
   }
+  async function assignSupplierToProduct(e){
+    e.preventDefault();setError('');setNotice('');
+    if(!supplierAssignment.product_id){setError('Choose a product first.');return;}
+    try{
+      await read(sb.from('products').update({preferred_supplier_id:supplierAssignment.supplier_id||null}).eq('id',supplierAssignment.product_id).eq('organization_id',membership.organization_id));
+      setNotice(supplierAssignment.supplier_id?'Preferred supplier assigned to product.':'Preferred supplier removed from product.');
+      await load();
+    }catch(e2){setError('Supplier assignment failed: '+e2.message);}
+  }
   async function savePurchase(e){
     e.preventDefault();setError('');setNotice('');
-    if(!purchase.product_id || !purchase.quantity || Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
+    if(!purchase.product_id||!purchase.quantity||Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
     try{
-      const locationId=purchase.location_id || locations[0]?.id || '';
-      const requestId=receiveRequestIdRef.current || (receiveRequestIdRef.current=uid());
-      const args={p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_location_id:locationId||null,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null};
-      await read(sb.rpc('receive_stock',args));
-      setNotice('Stock received. Purchase and stock movement were recorded together.');
+      const requestId=purchaseRequestIdRef.current||(purchaseRequestIdRef.current=uid());
+      await read(sb.rpc('record_purchase',{p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null}));
+      purchaseRequestIdRef.current=null;
+      setNotice('Purchase history saved. Current stock quantity was not changed.');
       setPurchase({...purchase,quantity:'',invoice_no:'',batch_number:'',note:''});await load();
-    }catch(e2){setError('Stock receipt failed: '+e2.message);}
+    }catch(e2){setError('Purchase history could not be saved: '+e2.message);}
   }
   async function saveStock(e){
     e.preventDefault();setError('');setNotice('');
+    const quantity=Number(adjustment.quantity);
+    if(!adjustment.product_id||adjustment.quantity===''||!Number.isFinite(quantity)||quantity<0){setError('Choose a product and enter a valid stock quantity.');return;}
     try{
-      let locationId=adjustment.location_id;
-      if(!locationId){const row=await read(sb.from('stock_locations').insert({organization_id:membership.organization_id,name:'Unassigned',is_system:true}).select().single());locationId=row.id;setLocations([row]);}
-      const adjustments=[{product_id:adjustment.product_id,location_id:locationId,mode:adjustment.mode,quantity:Number(adjustment.quantity)}];
-      await read(sb.rpc('apply_stock_adjustments',{p_organization_id:membership.organization_id,p_request_id:uid(),p_adjustments:adjustments,p_reason:adjustment.reason.trim()}));
-      setNotice('Stock updated and movement recorded.');setAdjustment({...adjustment,quantity:'',reason:''});await load();
-    }catch(e2){setError('Stock adjustment failed: '+e2.message);}
+      const inventoryLocation=locations.find(location=>location.is_system&&location.name==='Inventory');
+      if(!inventoryLocation)throw new Error('Inventory setup is missing. Refresh the workspace or contact an administrator.');
+      await read(sb.rpc('apply_stock_adjustments',{p_organization_id:membership.organization_id,p_request_id:uid(),p_adjustments:[{product_id:adjustment.product_id,location_id:inventoryLocation.id,mode:'set',quantity}],p_reason:'Manual stock quantity update'}));
+      setNotice('Stock quantity updated.');setAdjustment({product_id:adjustment.product_id,quantity:''});await load();
+    }catch(e2){setError('Stock quantity could not be updated: '+e2.message);}
   }
   const stockValue=useMemo(()=>products.reduce((n,p)=>n+Number(p.quantity||0)*Number(p.buy_price||0),0),[products]);
   const lowStock=products.filter(p=>Number(p.quantity||0)<=Number(p.low_stock_threshold??5));
@@ -405,7 +426,7 @@ export default function App() {
   if(membershipError)return <main className="access-loading"><section className="admin-card"><h1>We couldn't load your workspace</h1><p>{membershipError}</p><p className="hint">Your data has not been changed. Check your connection and try again.</p><button className="btn" type="button" onClick={()=>setMembershipAttempt(value=>value+1)}>Retry connection</button><button className="btn ghost" type="button" onClick={()=>sb.auth.signOut()}>Sign out</button></section></main>;
   if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setProfileDraft({name:organization.name || '',contact_email:organization.contact_email || '',contact_phone:organization.contact_phone || '',address:organization.address || ''});setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
 
-  const tabs=[['products','Products','Catalogue','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchases','Purchase history','↗'],['stock','Stock control','Locations and movements','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business settings','Profile & setup','⚙']];
+  const tabs=[['products','Products','Catalogue and opening stock','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchase history','Invoices and supplier costs','↗'],['stock','Stock control','Quantity and units','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business settings','Profile & setup','⚙']];
   const selectTab = next => { setTab(next); setSidebarOpen(false); };
   const activeTab = tabs.find(item=>item[0]===tab) || tabs[0];
   return <div className="commercial-shell">
@@ -452,7 +473,9 @@ export default function App() {
           <div className="grid">
             <label className="full">Product name *<input value={product.name} onChange={e=>setProduct({...product,name:e.target.value})} placeholder="Enter product name" required/></label>
             <label>Category<input value={product.category} onChange={e=>setProduct({...product,category:e.target.value})} placeholder="e.g. Beverages"/></label>
-            {unitsEnabled&&<label>Unit<input value={product.unit} onChange={e=>setProduct({...product,unit:e.target.value})} placeholder="e.g. piece, kg, litre"/></label>}
+            {unitsEnabled&&<label>Unit<input value={product.unit} onChange={e=>setProduct({...product,unit:e.target.value})} placeholder="piece, kg, litre"/></label>}
+            <label>Pack size / unit weight<input value={product.pack_size} onChange={e=>setProduct({...product,pack_size:e.target.value})} placeholder="e.g. 500 g, 1 kg, 250 ml"/></label>
+            <label>Preferred supplier<select value={product.preferred_supplier_id} onChange={e=>setProduct({...product,preferred_supplier_id:e.target.value})}><option value="">No preferred supplier</option>{suppliers.filter(item=>item.active||item.id===product.preferred_supplier_id).map(item=><option key={item.id} value={item.id}>{item.name}{item.active?'':' (archived)'}</option>)}</select></label>
           </div>
         </div>
         {barcodeEnabled&&<div className="product-form-section">
@@ -478,27 +501,29 @@ export default function App() {
         <div className="product-form-section">
           <h3>Stock settings</h3>
           <div className="grid">
+            <label>{product.id?'Current stock quantity':'Opening stock quantity'}<input type="number" min="0" step="any" value={product.quantity} onChange={e=>setProduct({...product,quantity:e.target.value})} placeholder="0" required/></label>
             <label>Low-stock alert threshold<input type="number" min="0" step="any" value={product.low_stock_threshold} onChange={e=>setProduct({...product,low_stock_threshold:e.target.value})} placeholder="Optional"/></label>
           </div>
         </div>
         {barcodeEnabled&&product.barcode && <BarcodePreview value={product.barcode} />}
-        <div className="row"><button className="btn" disabled={barcodeBusy}>{barcodeBusy?'Saving…':product.id?'Update product':'Add product'}</button>{product.id&&<button className="btn ghost" type="button" onClick={()=>setProduct({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''})}>Cancel edit</button>}</div>
+        <div className="row"><button className="btn" disabled={barcodeBusy}>{barcodeBusy?'Saving…':product.id?'Update product':'Add product'}</button>{product.id&&<button className="btn ghost" type="button" onClick={()=>setProduct({id:null,name:'',category:'',unit:'piece',pack_size:'',quantity:'0',preferred_supplier_id:'',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''})}>Cancel edit</button>}</div>
       </form>}
       <h2 className="sec">Product catalogue</h2>
       <div className="tools"><input type="search" value={productSearch} onChange={e=>setProductSearch(e.target.value)} placeholder="Search product, category or barcode" aria-label="Search products"/><button className="btn ghost small" type="button" onClick={load}>Refresh</button></div>
-      <div className="wrap dt product-table-wrap"><table className="product-table"><thead><tr><th>Product</th><th>Category</th><th>Barcode</th><th>Buy</th><th>Sell</th><th>Quantity</th><th>Actions</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td data-label="Product"><b>{p.name}</b></td><td data-label="Category">{p.category||'—'}</td><td data-label="Barcode">{p.barcode?<details><summary>{p.barcode}</summary><BarcodePreview value={p.barcode}/></details>:'—'}</td><td data-label="Buy">{money(p.buy_price)}</td><td data-label="Sell">{money(p.sell_price)}</td><td data-label="Quantity">{p.quantity} {p.unit}</td><td data-label="Actions">{isAdmin&&<button className="btn ghost small" type="button" onClick={()=>editProduct(p)}>Edit</button>}</td></tr>)}</tbody></table>{!visibleProducts.length&&<p className="empty">{productSearch?'No matching products.':'No products yet. Add your first product above.'}</p>}</div>
+      <div className="wrap dt product-table-wrap"><table className="product-table"><thead><tr><th>Product</th><th>Category</th><th>Preferred supplier</th><th>Barcode</th><th>Buy</th><th>Sell</th><th>Quantity</th><th>Actions</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td data-label="Product"><b>{p.name}</b></td><td data-label="Category">{p.category||'—'}</td><td data-label="Preferred supplier">{suppliers.find(item=>item.id===p.preferred_supplier_id)?.name||'—'}</td><td data-label="Barcode">{p.barcode?<details><summary>{p.barcode}</summary><BarcodePreview value={p.barcode}/></details>:'—'}</td><td data-label="Buy">{money(p.buy_price)}</td><td data-label="Sell">{money(p.sell_price)}</td><td data-label="Quantity">{p.quantity} {p.unit}</td><td data-label="Actions">{isAdmin&&<button className="btn ghost small" type="button" onClick={()=>editProduct(p)}>Edit</button>}</td></tr>)}</tbody></table>{!visibleProducts.length&&<p className="empty">{productSearch?'No matching products.':'No products yet. Add your first product above.'}</p>}</div>
     </section>}
     {tab==='suppliers'&&<section className="panel">
       {isAdmin&&<form className="admin-card f" onSubmit={addSupplier}><h2>Add supplier</h2><div className="grid"><label>Name *<input value={supplier.name} onChange={e=>setSupplier({...supplier,name:e.target.value})} required/></label><label>Phone<input value={supplier.phone} onChange={e=>setSupplier({...supplier,phone:e.target.value})}/></label><details className="advanced-fields"><summary>Contact and tax details</summary><div className="grid advanced-grid"><label>Email<input type="email" value={supplier.email} onChange={e=>setSupplier({...supplier,email:e.target.value})}/></label><label>Contact person<input value={supplier.contact_person} onChange={e=>setSupplier({...supplier,contact_person:e.target.value})}/></label><label className="full">Address<input value={supplier.address} onChange={e=>setSupplier({...supplier,address:e.target.value})}/></label><label>GSTIN<input value={supplier.gstin} onChange={e=>setSupplier({...supplier,gstin:e.target.value})}/></label></div></details></div><button className="btn">Add supplier</button></form>}
-      <h2 className="sec">Supplier directory</h2><div className="wrap dt"><table><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Contact</th><th>Status</th></tr></thead><tbody>{suppliers.map(s=><tr key={s.id}><td>{s.name}</td><td>{s.phone||'—'}</td><td>{s.email||'—'}</td><td>{s.contact_person||'—'}</td><td>{s.active?'Active':'Archived'}</td></tr>)}</tbody></table></div>
+      {isAdmin&&<form className="admin-card f supplier-assignment-form" onSubmit={assignSupplierToProduct}><p className="eyebrow">Product relationships</p><h2>Assign preferred supplier</h2><p className="hint">Choose the usual supplier for each product. You can still record a different supplier on an individual purchase.</p><div className="grid"><label>Product<select value={supplierAssignment.product_id} onChange={e=>{const p=products.find(item=>item.id===e.target.value);setSupplierAssignment({product_id:e.target.value,supplier_id:p?.preferred_supplier_id||''});}} required><option value="">Choose product</option>{products.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Preferred supplier<select value={supplierAssignment.supplier_id} onChange={e=>setSupplierAssignment({...supplierAssignment,supplier_id:e.target.value})}><option value="">No preferred supplier</option>{suppliers.filter(item=>item.active||item.id===supplierAssignment.supplier_id).map(item=><option key={item.id} value={item.id}>{item.name}{item.active?'':' (archived)'}</option>)}</select></label></div><button className="btn">Save supplier assignment</button></form>}
+      <h2 className="sec">Supplier directory</h2><div className="wrap dt"><table><thead><tr><th>Supplier</th><th>Phone</th><th>Products assigned</th><th>Status</th></tr></thead><tbody>{suppliers.map(item=><tr key={item.id}><td><b>{item.name}</b><div className="hint">{item.email||item.contact_person||'—'}</div></td><td>{item.phone||'—'}</td><td>{products.filter(p=>p.preferred_supplier_id===item.id).map(p=>p.name).join(', ')||'—'}</td><td>{item.active?'Active':'Archived'}</td></tr>)}</tbody></table></div>
     </section>}
     {tab==='purchases'&&<section className="panel">
-      {isAdmin&&<form className="admin-card f receive-stock-form" onSubmit={savePurchase}><p className="eyebrow">Everyday stock operation</p><h2>Receive stock</h2><p className="hint">Record a delivery once. The purchase history and stock balance update together.</p><div className="grid"><label className="full">Product<select value={purchase.product_id} onChange={e=>setPurchase({...purchase,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Supplier<select value={purchase.supplier_id} onChange={e=>setPurchase({...purchase,supplier_id:e.target.value})}><option value="">Supplier not specified</option>{suppliers.filter(s=>s.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Received quantity<input type="number" min="0.001" step="any" value={purchase.quantity} onChange={e=>setPurchase({...purchase,quantity:e.target.value})} placeholder="e.g. 24" required/></label><label>Purchase cost per unit (₹)<input type="number" min="0" step="any" value={purchase.buy_price} onChange={e=>setPurchase({...purchase,buy_price:e.target.value})} placeholder="Optional"/></label><label>Stock location<select value={purchase.location_id||locations[0]?.id||''} onChange={e=>setPurchase({...purchase,location_id:e.target.value})}><option value="">Default location</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label>Purchase date<input type="date" value={purchase.purchase_date} onChange={e=>setPurchase({...purchase,purchase_date:e.target.value})}/></label><div className="full receive-stock-extra"><h3>Invoice and batch details (optional)</h3><div className="grid"><label>Invoice / bill reference<input value={purchase.invoice_no} onChange={e=>setPurchase({...purchase,invoice_no:e.target.value})} placeholder="Invoice number"/></label><label>Batch number<input value={purchase.batch_number} onChange={e=>setPurchase({...purchase,batch_number:e.target.value})}/></label><label>Manufacturing date<input type="date" value={purchase.manufacturing_date} onChange={e=>setPurchase({...purchase,manufacturing_date:e.target.value})}/></label><label>Expiry date<input type="date" value={purchase.expiry_date} onChange={e=>setPurchase({...purchase,expiry_date:e.target.value})}/></label><label className="full">Note<input value={purchase.note} onChange={e=>setPurchase({...purchase,note:e.target.value})}/></label></div></div></div><button className="btn">Receive stock</button></form>}
+      {isAdmin&&<form className="admin-card f purchase-history-form" onSubmit={savePurchase}><p className="eyebrow">Records and traceability</p><h2>Record a purchase</h2><p className="hint">Keep the supplier, invoice, cost and batch details for reference. This record does not change current stock quantity.</p><div className="grid"><label className="full">Product<select value={purchase.product_id} onChange={e=>{const selected=products.find(p=>p.id===e.target.value);setPurchase({...purchase,product_id:e.target.value,supplier_id:selected?.preferred_supplier_id||''});}} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Supplier<select value={purchase.supplier_id} onChange={e=>setPurchase({...purchase,supplier_id:e.target.value})}><option value="">Supplier not specified</option>{suppliers.filter(item=>item.active||item.id===purchase.supplier_id).map(item=><option key={item.id} value={item.id}>{item.name}{item.active?'':' (archived)'}</option>)}</select></label><label>Purchased quantity<input type="number" min="0.001" step="any" value={purchase.quantity} onChange={e=>setPurchase({...purchase,quantity:e.target.value})} placeholder="e.g. 24" required/></label><label>Purchase cost per unit (₹)<input type="number" min="0" step="any" value={purchase.buy_price} onChange={e=>setPurchase({...purchase,buy_price:e.target.value})} placeholder="Optional"/></label><label>Purchase date<input type="date" value={purchase.purchase_date} onChange={e=>setPurchase({...purchase,purchase_date:e.target.value})}/></label><div className="full receive-stock-extra"><h3>Invoice and batch details (optional)</h3><div className="grid"><label>Invoice / bill reference<input value={purchase.invoice_no} onChange={e=>setPurchase({...purchase,invoice_no:e.target.value})} placeholder="Invoice number"/></label><label>Batch number<input value={purchase.batch_number} onChange={e=>setPurchase({...purchase,batch_number:e.target.value})}/></label><label>Manufacturing date<input type="date" value={purchase.manufacturing_date} onChange={e=>setPurchase({...purchase,manufacturing_date:e.target.value})}/></label><label>Expiry date<input type="date" value={purchase.expiry_date} onChange={e=>setPurchase({...purchase,expiry_date:e.target.value})}/></label><label className="full">Note<input value={purchase.note} onChange={e=>setPurchase({...purchase,note:e.target.value})}/></label></div></div></div><button className="btn">Save purchase record</button></form>}
       <h2 className="sec">Purchase and supplier history</h2><div className="wrap dt"><table><thead><tr><th>Date</th><th>Product</th><th>Supplier</th><th>Qty</th><th>Buy price</th><th>Invoice</th><th>Expiry</th></tr></thead><tbody>{purchases.map(p=><tr key={p.id}><td>{p.purchase_date}</td><td>{p.products?.name}</td><td>{p.suppliers?.name||'—'}</td><td>{p.quantity} {p.products?.unit}</td><td>{p.buy_price==null?'—':money(p.buy_price)}</td><td>{p.invoice_no||'—'}</td><td>{p.expiry_date||'—'}</td></tr>)}</tbody></table></div>
     </section>}
     {tab==='stock'&&<section className="panel">
-      {isAdmin&&<form className="admin-card f" onSubmit={saveStock}><p className="eyebrow">Corrections and counts</p><h2>Update stock quantity</h2><p className="hint">Use this for physical counts or corrections. For new deliveries, use Receive stock.</p><div className="grid"><label className="full">Product<select value={adjustment.product_id} onChange={e=>setAdjustment({...adjustment,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Location<select value={adjustment.location_id} onChange={e=>setAdjustment({...adjustment,location_id:e.target.value})} required><option value="">Choose location</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label>Action<select value={adjustment.mode} onChange={e=>setAdjustment({...adjustment,mode:e.target.value})}><option value="set">Set actual quantity</option><option value="reconcile">Reconcile physical count</option><option value="add">Add missing quantity</option></select></label><label>Quantity<input type="number" min="0" step="any" value={adjustment.quantity} onChange={e=>setAdjustment({...adjustment,quantity:e.target.value})} placeholder="Enter quantity" required/></label><label className="full">Why is this changing? <select value={adjustment.reason} onChange={e=>setAdjustment({...adjustment,reason:e.target.value})} required><option value="">Choose a reason</option><option value="Physical stock count">Physical stock count</option><option value="Damaged or expired stock">Damaged or expired stock</option><option value="Correction after verification">Correction after verification</option><option value="Other stock correction">Other stock correction</option></select></label></div><button className="btn">Save stock update</button></form>}
-      <h2 className="sec">Stock by location</h2><div className="wrap dt"><table><thead><tr><th>Product</th><th>Location</th><th>Quantity</th></tr></thead><tbody>{balances.map((b,i)=><tr key={i}><td>{products.find(p=>p.id===b.product_id)?.name||'Product'}</td><td>{locations.find(l=>l.id===b.location_id)?.name||'Location'}</td><td>{b.quantity}</td></tr>)}</tbody></table></div>
+      {isAdmin&&<form className="admin-card f stock-quantity-form" onSubmit={saveStock}><p className="eyebrow">Current inventory</p><h2>Update product quantity</h2><p className="hint">Set the quantity you physically have. The product unit and pack weight are shown to avoid counting mistakes.</p><div className="grid"><label className="full">Product<select value={adjustment.product_id} onChange={e=>setAdjustment({product_id:e.target.value,quantity:''})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>{adjustment.product_id&&(()=>{const selected=products.find(p=>p.id===adjustment.product_id);return <><label>Current stock<input value={(selected?.quantity??0)+' '+(selected?.unit||'')} readOnly/></label><label>New quantity ({selected?.unit||'units'})<input type="number" min="0" step="any" value={adjustment.quantity} onChange={e=>setAdjustment({...adjustment,quantity:e.target.value})} placeholder="Enter counted quantity" required/></label><p className="hint full">{selected?.pack_size?('Pack / unit weight: '+selected.pack_size):'No pack weight recorded for this product.'}</p></>;})()}</div><button className="btn" disabled={!adjustment.product_id||adjustment.quantity===''}>Save quantity</button></form>}
+      <h2 className="sec">Current stock</h2><div className="wrap dt"><table><thead><tr><th>Product</th><th>Quantity</th><th>Unit</th><th>Pack / weight</th><th>Low-stock alert</th></tr></thead><tbody>{products.map(item=><tr key={item.id}><td><b>{item.name}</b></td><td>{item.quantity}</td><td>{item.unit}</td><td>{item.pack_size||'—'}</td><td>{item.low_stock_threshold??'Not set'}</td></tr>)}</tbody></table></div>
     </section>}
     <footer className="hint" style={{marginTop:24}}>Data is isolated by organization and protected by Supabase Row Level Security.</footer>
     </main>
