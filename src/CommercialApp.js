@@ -151,7 +151,7 @@ export default function App() {
   useEffect(()=>{
     const theme = darkMode ? 'dark' : 'light';
     document.documentElement.dataset.theme=theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', darkMode ? '#101713' : '#172b27');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', darkMode ? '#101713' : '#153b36');
     try{localStorage.setItem('commercial-theme',theme);}catch{}
   },[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
