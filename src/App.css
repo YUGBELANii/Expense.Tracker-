@@ -1185,3 +1185,26 @@ body { overflow-x: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .access-skeleton i { animation: none; }
 }
+
+
+/* Product catalogue: compact mobile cards show values, not empty label rows. */
+.product-mobile-list { display: none; }
+.product-mobile-card { min-width: 0; padding: 14px; margin: 10px 0; border: 1px solid var(--ci-border); border-radius: 8px; background: var(--ci-surface); }
+.product-mobile-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.product-mobile-heading h3 { margin: 0; color: var(--ci-navy); font-size: 1rem; line-height: 1.3; overflow-wrap: anywhere; }
+.product-mobile-heading span { display: block; margin-top: 3px; color: #71818d; font-size: .82rem; }
+.product-mobile-stock { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; margin-top: 12px; padding: 10px 0; border-top: 1px solid var(--ci-border); border-bottom: 1px solid var(--ci-border); }
+.product-mobile-stock strong { color: var(--ci-teal-dark); font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.product-mobile-stock span { color: var(--ci-navy); font-weight: 700; }
+.product-mobile-stock small { margin-left: auto; color: #71818d; }
+.product-mobile-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-top: 10px; }
+.product-mobile-meta span { display: grid; gap: 2px; min-width: 0; color: var(--ci-navy); font-size: .84rem; overflow-wrap: anywhere; }
+.product-mobile-meta b { color: #71818d; font-size: .66rem; letter-spacing: .04em; text-transform: uppercase; }
+.product-mobile-meta code { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .product-mobile-list { display: block; }
+  .commercial-app .product-table-wrap { display: none; }
+  .product-mobile-card { margin: 8px 0; padding: 12px; border-radius: 6px; box-shadow: none; }
+  .product-mobile-stock { margin-top: 9px; padding: 8px 0; }
+  .product-mobile-meta { gap: 8px 14px; }
+}
