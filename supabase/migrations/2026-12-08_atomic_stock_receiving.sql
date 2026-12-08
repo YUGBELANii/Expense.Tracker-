@@ -22,7 +22,8 @@ set search_path = ''
 as $function$
 declare
   v_location_id uuid;
-  v_purchase record;\n  v_stock numeric;
+  v_purchase record;
+  v_stock numeric;
 begin
   if (select auth.uid()) is null
      or not public.has_org_role(p_organization_id, array['owner','admin','staff']) then
@@ -81,8 +82,12 @@ begin
     'Stock received against purchase'
   );
 
+  select quantity into v_stock
+  from public.products
+  where organization_id = p_organization_id and id = p_product_id;
+
   return query
-  select v_purchase.purchase_batch_id, p_product_id, v_purchase.stock_quantity, v_purchase.replayed;
+  select v_purchase.purchase_batch_id, p_product_id, v_stock, v_purchase.replayed;
 end;
 $function$;
 
