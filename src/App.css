@@ -1078,3 +1078,33 @@ body { background: var(--ci-bg); }
 @media (prefers-reduced-motion: reduce) {
   .commercial-sidebar { transition: none; }
 }
+
+
+/* Product form: keep every field discoverable without disclosure controls. */
+.commercial-app .product-form-section {
+  padding: 18px 0 20px;
+  border-bottom: 1px solid var(--ci-border);
+}
+.commercial-app .product-form-section:first-of-type { padding-top: 8px; }
+.commercial-app .product-form-section:last-of-type {
+  padding-bottom: 8px;
+  border-bottom: 0;
+}
+.commercial-app .product-form-section h3 {
+  margin: 0 0 14px;
+  color: var(--ci-teal-dark);
+  font-size: 1rem;
+  font-weight: 800;
+}
+.commercial-app .product-form-section .grid { row-gap: 14px; }
+.commercial-app .product-form-section .barcode-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.commercial-app .product-form-section .barcode-actions .btn { flex: 0 1 auto; }
+@media (max-width: 560px) {
+  .commercial-app .product-form-section { padding: 16px 0 18px; }
+  .commercial-app .product-form-section .barcode-actions { display: grid; grid-template-columns: 1fr; }
+  .commercial-app .product-form-section .barcode-actions .btn { width: 100%; }
+}
