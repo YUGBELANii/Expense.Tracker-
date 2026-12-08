@@ -16,7 +16,7 @@ function Invoice({ sale, onClose }) {
         <button className="btn ghost small" type="button" onClick={onClose}>Close</button>
       </div>
       <div className="sales-invoice-paper">
-        <p className="eyebrow">TAX INVOICE / SALES RECEIPT</p>
+        <p className="eyebrow">SALES INVOICE / RECEIPT</p>
         <h1>{business.name || 'Business'}</h1>
         {business.address && <p>{business.address}</p>}
         <p>{[business.phone, business.email].filter(Boolean).join(' · ')}</p>
@@ -54,7 +54,7 @@ export default function SalesSection({ organizationId, organization, products, o
       (!term || `${product.name} ${product.category || ''} ${product.barcode || ''}`.toLowerCase().includes(term)));
   }, [products, search]);
 
-  const subtotal = cart.reduce((sum, item) => sum + item.quantity * item.sell_price, 0);
+  const subtotal = cart.reduce((sum, item) => sum + Math.round(item.quantity * Math.round(item.sell_price * 100) / 100 * 100) / 100, 0);
   const discountValue = Number(discount || 0);
   const total = Math.max(0, subtotal - (Number.isFinite(discountValue) ? discountValue : 0));
 
