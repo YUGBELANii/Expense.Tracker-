@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { sb, isAdminRole } from './lib/supabase';
+import StockAuditSection from './commercial/StockAuditSection';
 
 const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -113,7 +114,7 @@ export default function App() {
   if(!session)return <Login darkMode={darkMode} onToggleTheme={toggleTheme}/>;
   if(!membership)return <main><section className="admin-card"><h1>No organization access</h1><p className="hint">This account has no organization membership. Ask an organization owner to invite you.</p><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button>{error&&<p className="err">{error}</p>}</section></main>;
 
-  const tabs=[['products','Products'],['suppliers','Suppliers'],['purchases','Purchases'],['stock','Stock control']];
+  const tabs=[['products','Products'],['suppliers','Suppliers'],['purchases','Purchases'],['stock','Stock audit']];
   return <main className="commercial-app">
     <header className="page-header"><div><p className="mode">COMMERCIAL WORKSPACE · {membership.role.toUpperCase()}</p><h1>{org?.name||'Inventory'}</h1><p className="hint">{session.user.email}</p></div><div className="header-actions"><button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"} <span>{darkMode ? "Light" : "Dark"}</span></button><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button></div></header>
     <section className="totals"><div className="tot"><span>Products</span><b>{products.length}</b></div><div className="tot"><span>Stock valuation (buy price)</span><b>{money(stockValue)}</b></div><div className="tot profit"><span>Low-stock items</span><b>{lowStock.length}</b></div><div className="tot"><span>Suppliers</span><b>{suppliers.length}</b></div></section>
@@ -131,10 +132,14 @@ export default function App() {
       {isAdmin&&<form className="admin-card f" onSubmit={savePurchase}><h2>Record purchase</h2><div className="grid"><label className="full">Product<select value={purchase.product_id} onChange={e=>setPurchase({...purchase,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Supplier<select value={purchase.supplier_id} onChange={e=>setPurchase({...purchase,supplier_id:e.target.value})}><option value="">No supplier</option>{suppliers.filter(s=>s.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Quantity<input type="number" min="0.001" step="any" value={purchase.quantity} onChange={e=>setPurchase({...purchase,quantity:e.target.value})} required/></label><label>Buy price per unit<input type="number" min="0" step="any" value={purchase.buy_price} onChange={e=>setPurchase({...purchase,buy_price:e.target.value})}/></label><label>Purchase date<input type="date" value={purchase.purchase_date} onChange={e=>setPurchase({...purchase,purchase_date:e.target.value})}/></label><details className="advanced-fields"><summary>Batch, invoice and expiry details</summary><div className="grid advanced-grid"><label>Invoice no.<input value={purchase.invoice_no} onChange={e=>setPurchase({...purchase,invoice_no:e.target.value})}/></label><label>Batch number<input value={purchase.batch_number} onChange={e=>setPurchase({...purchase,batch_number:e.target.value})}/></label><label>Manufacturing date<input type="date" value={purchase.manufacturing_date} onChange={e=>setPurchase({...purchase,manufacturing_date:e.target.value})}/></label><label>Expiry date<input type="date" value={purchase.expiry_date} onChange={e=>setPurchase({...purchase,expiry_date:e.target.value})}/></label><label className="full">Note<input value={purchase.note} onChange={e=>setPurchase({...purchase,note:e.target.value})}/></label></div></details></div><button className="btn">Save purchase</button><p className="hint">Purchase records do not automatically increase stock. Record received quantities in Stock control.</p></form>}
       <h2 className="sec">Purchase history</h2><div className="wrap dt"><table><thead><tr><th>Date</th><th>Product</th><th>Supplier</th><th>Qty</th><th>Buy price</th><th>Invoice</th><th>Expiry</th></tr></thead><tbody>{purchases.map(p=><tr key={p.id}><td>{p.purchase_date}</td><td>{p.products?.name}</td><td>{p.suppliers?.name||'—'}</td><td>{p.quantity} {p.products?.unit}</td><td>{p.buy_price==null?'—':money(p.buy_price)}</td><td>{p.invoice_no||'—'}</td><td>{p.expiry_date||'—'}</td></tr>)}</tbody></table></div>
     </section>}
-    {tab==='stock'&&<section className="panel">
-      {isAdmin&&<form className="admin-card f" onSubmit={saveStock}><h2>Adjust stock</h2><div className="grid"><label>Product<select value={adjustment.product_id} onChange={e=>setAdjustment({...adjustment,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Location<select value={adjustment.location_id} onChange={e=>setAdjustment({...adjustment,location_id:e.target.value})}><option value="">Create Unassigned automatically</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label>Operation<select value={adjustment.mode} onChange={e=>setAdjustment({...adjustment,mode:e.target.value})}><option value="add">Add quantity</option><option value="set">Set exact quantity</option><option value="reconcile">Reconcile physical count</option></select></label><label>Quantity<input type="number" min="0" step="any" value={adjustment.quantity} onChange={e=>setAdjustment({...adjustment,quantity:e.target.value})} required/></label><label className="full">Reason<input value={adjustment.reason} onChange={e=>setAdjustment({...adjustment,reason:e.target.value})} required/></label></div><button className="btn">Save stock adjustment</button></form>}
-      <h2 className="sec">Stock by location</h2><div className="wrap dt"><table><thead><tr><th>Product</th><th>Location</th><th>Quantity</th></tr></thead><tbody>{balances.map((b,i)=><tr key={i}><td>{products.find(p=>p.id===b.product_id)?.name||'Product'}</td><td>{locations.find(l=>l.id===b.location_id)?.name||'Location'}</td><td>{b.quantity}</td></tr>)}</tbody></table></div>
-    </section>}
+    {tab==='stock'&&<StockAuditSection
+      organizationId={membership.organization_id}
+      isAdmin={isAdmin}
+      products={products}
+      locations={locations}
+      balances={balances}
+      onChanged={load}
+    />}
     <footer className="hint" style={{marginTop:24}}>Data is isolated by organization and protected by Supabase Row Level Security.</footer>
   </main>;
 }
