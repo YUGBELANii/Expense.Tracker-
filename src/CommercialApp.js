@@ -167,7 +167,7 @@ export default function App() {
   const [barcodeBusy,setBarcodeBusy]=useState(false);
   const [cameraOpen,setCameraOpen]=useState(false);
   const scannerBufferRef=useRef({ value:'', startedAt:0, timer:null });
-  const receiveRequestIdRef=useRef(null);
+  const purchaseRequestIdRef=useRef(null);
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
   const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
   const [supplierAssignment,setSupplierAssignment]=useState({product_id:'',supplier_id:''});
@@ -235,7 +235,7 @@ export default function App() {
         read(sb.from('purchase_batches').select('*,products(name,unit),suppliers(name)').eq('organization_id',orgId).order('purchase_date',{ascending:false}).limit(200))
       ]);
       setProducts(p||[]);setSuppliers(s||[]);setLocations(l||[]);setPurchases(pu||[]);
-      setSupplierAssignment(current=>({...current,product_id:current.product_id||p?.[0]?.id||'',supplier_id:current.supplier_id||s?.find(item=>item.active)?.id||''}));
+      setSupplierAssignment(current=>{const selected=p?.find(item=>item.id===current.product_id)||p?.[0];return {...current,product_id:selected?.id||'',supplier_id:current.product_id?current.supplier_id:(selected?.preferred_supplier_id||'')};});
     }catch(e){setError('Could not load workspace data: '+e.message);}
     finally{setLoading(false);}
   },[membership]);
@@ -510,7 +510,7 @@ export default function App() {
       </form>}
       <h2 className="sec">Product catalogue</h2>
       <div className="tools"><input type="search" value={productSearch} onChange={e=>setProductSearch(e.target.value)} placeholder="Search product, category or barcode" aria-label="Search products"/><button className="btn ghost small" type="button" onClick={load}>Refresh</button></div>
-      <div className="wrap dt product-table-wrap"><table className="product-table"><thead><tr><th>Product</th><th>Category</th><th>Barcode</th><th>Buy</th><th>Sell</th><th>Quantity</th><th>Actions</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td data-label="Product"><b>{p.name}</b></td><td data-label="Category">{p.category||'—'}</td><td data-label="Barcode">{p.barcode?<details><summary>{p.barcode}</summary><BarcodePreview value={p.barcode}/></details>:'—'}</td><td data-label="Buy">{money(p.buy_price)}</td><td data-label="Sell">{money(p.sell_price)}</td><td data-label="Quantity">{p.quantity} {p.unit}</td><td data-label="Actions">{isAdmin&&<button className="btn ghost small" type="button" onClick={()=>editProduct(p)}>Edit</button>}</td></tr>)}</tbody></table>{!visibleProducts.length&&<p className="empty">{productSearch?'No matching products.':'No products yet. Add your first product above.'}</p>}</div>
+      <div className="wrap dt product-table-wrap"><table className="product-table"><thead><tr><th>Product</th><th>Category</th><th>Preferred supplier</th><th>Barcode</th><th>Buy</th><th>Sell</th><th>Quantity</th><th>Actions</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td data-label="Product"><b>{p.name}</b></td><td data-label="Category">{p.category||'—'}</td><td data-label="Preferred supplier">{suppliers.find(item=>item.id===p.preferred_supplier_id)?.name||'—'}</td><td data-label="Barcode">{p.barcode?<details><summary>{p.barcode}</summary><BarcodePreview value={p.barcode}/></details>:'—'}</td><td data-label="Buy">{money(p.buy_price)}</td><td data-label="Sell">{money(p.sell_price)}</td><td data-label="Quantity">{p.quantity} {p.unit}</td><td data-label="Actions">{isAdmin&&<button className="btn ghost small" type="button" onClick={()=>editProduct(p)}>Edit</button>}</td></tr>)}</tbody></table>{!visibleProducts.length&&<p className="empty">{productSearch?'No matching products.':'No products yet. Add your first product above.'}</p>}</div>
     </section>}
     {tab==='suppliers'&&<section className="panel">
       {isAdmin&&<form className="admin-card f" onSubmit={addSupplier}><h2>Add supplier</h2><div className="grid"><label>Name *<input value={supplier.name} onChange={e=>setSupplier({...supplier,name:e.target.value})} required/></label><label>Phone<input value={supplier.phone} onChange={e=>setSupplier({...supplier,phone:e.target.value})}/></label><details className="advanced-fields"><summary>Contact and tax details</summary><div className="grid advanced-grid"><label>Email<input type="email" value={supplier.email} onChange={e=>setSupplier({...supplier,email:e.target.value})}/></label><label>Contact person<input value={supplier.contact_person} onChange={e=>setSupplier({...supplier,contact_person:e.target.value})}/></label><label className="full">Address<input value={supplier.address} onChange={e=>setSupplier({...supplier,address:e.target.value})}/></label><label>GSTIN<input value={supplier.gstin} onChange={e=>setSupplier({...supplier,gstin:e.target.value})}/></label></div></details></div><button className="btn">Add supplier</button></form>}
