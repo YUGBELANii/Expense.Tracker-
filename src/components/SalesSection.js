@@ -18,7 +18,7 @@ function Invoice({ sale, onClose }) {
       ...lines,
       `Total: ${money(snapshot.total_amount)}`,
       `Payment: ${snapshot.payment_method || sale.payment_method || ''}`
-    ].join('\\n');
+    ].join('\n');
     try {
       if (navigator.share) await navigator.share({ title: snapshot.invoice_number || 'Sales invoice', text });
       else if (navigator.clipboard?.writeText) {
