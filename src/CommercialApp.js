@@ -114,14 +114,40 @@ function Login({ darkMode, onToggleTheme, onRegister }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+
   async function submit(event) {
-    event.preventDefault(); setBusy(true); setError('');
-    try { const { error: authError } = await sb.auth.signInWithPassword({ email, password }); if (authError) throw authError; }
-    catch (e) { setError(e.message || 'Sign in failed'); }
-    finally { setBusy(false); }
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice(''); setNeedsConfirmation(false);
+    try {
+      const { error: authError } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+      if (authError) {
+        if (/email not confirmed/i.test(authError.message || '')) setNeedsConfirmation(true);
+        throw authError;
+      }
+    } catch (e) {
+      setError(/email not confirmed/i.test(e.message || '')
+        ? 'Your email address is not verified yet. Check your inbox or resend the confirmation email below.'
+        : (e.message || 'Sign in failed'));
+    } finally { setBusy(false); }
   }
-  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>VyapiOne</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required /></label></div>{error && <p className="err">{error}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button><button className="btn ghost" type="button" onClick={onRegister}>Create a new account</button></form></section></main>;
+
+  async function resendConfirmation() {
+    if (!email.trim()) { setError('Enter your email address first.'); return; }
+    setResending(true); setError(''); setNotice('');
+    try {
+      const { error: resendError } = await sb.auth.resend({ type: 'signup', email: email.trim() });
+      if (resendError) throw resendError;
+      setNotice('Confirmation email requested. Check your inbox and spam folder, then open the latest verification link.');
+    } catch (e) {
+      setError(e.message || 'Could not resend the confirmation email. Try again later.');
+    } finally { setResending(false); }
+  }
+
+  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>VyapiOne</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required /></label></div>{error && <p className="err" role="alert">{error}</p>}{notice && <p className="notice ok" role="status">{notice}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button>{needsConfirmation && <button className="btn ghost" type="button" onClick={resendConfirmation} disabled={resending}>{resending?'Sending…':'Resend confirmation email'}</button>}<button className="btn ghost" type="button" onClick={onRegister}>Create a new account</button></form></section></main>;
 }
 
 function OrganizationCreate({ darkMode, onToggleTheme, onCreated }) {
