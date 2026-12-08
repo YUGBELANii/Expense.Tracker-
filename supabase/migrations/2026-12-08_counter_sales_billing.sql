@@ -118,6 +118,7 @@ begin
     or p_payment_method not in ('cash','upi','card','bank_transfer','other')
     or p_discount_amount is null or p_discount_amount < 0
     or p_discount_amount::text in ('NaN','Infinity','-Infinity')
+    or p_discount_amount <> round(p_discount_amount, 2)
     or jsonb_typeof(p_items) is distinct from 'array'
     or jsonb_array_length(p_items) = 0 then
     raise exception 'Valid sale details and at least one item are required' using errcode='22023';
@@ -127,6 +128,7 @@ begin
     select 1 from jsonb_to_recordset(p_items) as x(product_id uuid, quantity numeric)
     where x.product_id is null or x.quantity is null or x.quantity <= 0
       or x.quantity::text in ('NaN','Infinity','-Infinity')
+      or x.quantity <> round(x.quantity, 3)
   ) or exists (
     select 1 from jsonb_to_recordset(p_items) as x(product_id uuid, quantity numeric)
     group by x.product_id having count(*) > 1
