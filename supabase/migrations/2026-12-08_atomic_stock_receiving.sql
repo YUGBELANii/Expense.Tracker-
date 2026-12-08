@@ -22,7 +22,7 @@ set search_path = ''
 as $function$
 declare
   v_location_id uuid;
-  v_purchase record;
+  v_purchase record;\n  v_stock numeric;
 begin
   if (select auth.uid()) is null
      or not public.has_org_role(p_organization_id, array['owner','admin','staff']) then
@@ -33,7 +33,7 @@ begin
     select id into v_location_id
     from public.stock_locations
     where organization_id = p_organization_id
-    order by is_system desc, created_at asc
+    order by (name = 'Main Store') desc, is_system asc, created_at asc
     limit 1;
 
     if v_location_id is null then
