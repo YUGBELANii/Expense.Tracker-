@@ -11,6 +11,8 @@ const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maxi
 const today = () => new Date().toLocaleDateString('en-CA');
 const uid = () => crypto.randomUUID();
 const read = async query => { const { data, error } = await query; if (error) throw error; return data; };
+// Use the host serving the app so confirmation links never fall back to Supabase's localhost Site URL.
+const authRedirectTo = () => window.location.origin;
 
 function BarcodePreview({ value }) {
   if (!value) return <p className="hint">No barcode assigned.</p>;
@@ -101,7 +103,7 @@ function Registration({ darkMode, onToggleTheme, onBack }) {
     if (!terms) { setError('Please accept the terms to create an account.'); return; }
     setBusy(true);
     try {
-      const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { full_name: fullName.trim() } } });
+      const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { full_name: fullName.trim() }, emailRedirectTo: authRedirectTo() } });
       if (authError) throw authError;
       setSuccess(data.session ? 'Account created. Continue by creating your organization.' : 'Account created. Check your email to verify your address, then sign in.');
     } catch (e) { setError(e.message || 'Registration failed.'); }
@@ -139,7 +141,7 @@ function Login({ darkMode, onToggleTheme, onRegister }) {
     if (!email.trim()) { setError('Enter your email address first.'); return; }
     setResending(true); setError(''); setNotice('');
     try {
-      const { error: resendError } = await sb.auth.resend({ type: 'signup', email: email.trim() });
+      const { error: resendError } = await sb.auth.resend({ type: 'signup', email: email.trim(), options: { emailRedirectTo: authRedirectTo() } });
       if (resendError) throw resendError;
       setNotice('Confirmation email requested. Check your inbox and spam folder, then open the latest verification link.');
     } catch (e) {
