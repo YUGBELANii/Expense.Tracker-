@@ -172,7 +172,6 @@ export default function App() {
   const purchaseRequestIdRef=useRef(null);
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
   const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
-  const [supplierAssignment,setSupplierAssignment]=useState({product_id:'',supplier_id:''});
   const [bulkSupplierSearch,setBulkSupplierSearch]=useState('');
   const [bulkSupplierCategory,setBulkSupplierCategory]=useState('');
   const [bulkSupplierIds,setBulkSupplierIds]=useState([]);
@@ -391,15 +390,6 @@ export default function App() {
     e.preventDefault();setError('');setNotice('');
     try{await read(sb.from('suppliers').insert({...supplier,organization_id:membership.organization_id,active:true}));setSupplier({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});setNotice('Supplier created.');await load();}
     catch(e2){setError('Supplier could not be saved: '+e2.message);}
-  }
-  async function assignSupplierToProduct(e){
-    e.preventDefault();setError('');setNotice('');
-    if(!supplierAssignment.product_id){setError('Choose a product first.');return;}
-    try{
-      await read(sb.from('products').update({preferred_supplier_id:supplierAssignment.supplier_id||null}).eq('id',supplierAssignment.product_id).eq('organization_id',membership.organization_id));
-      setNotice(supplierAssignment.supplier_id?'Preferred supplier assigned to product.':'Preferred supplier removed from product.');
-      await load();
-    }catch(e2){setError('Supplier assignment failed: '+e2.message);}
   }
   async function saveBulkSupplierAssignment(e){
     e.preventDefault(); setError(''); setNotice('');
