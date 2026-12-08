@@ -99,6 +99,7 @@ export default function SalesSection({ organizationId, products, onSaleCompleted
   }, [organizationId]);
 
   function addToCart(product) {
+    requestId.current = null;
     setError(''); setMessage('');
     setCart(current => {
       const existing = current.find(item => item.id === product.id);
@@ -109,6 +110,7 @@ export default function SalesSection({ organizationId, products, onSaleCompleted
   }
 
   function updateQuantity(productId, value) {
+    requestId.current = null;
     if (value === '') {
       setCart(current => current.map(item => item.id === productId ? { ...item, quantityInput: '' } : item));
       return;
@@ -128,7 +130,7 @@ export default function SalesSection({ organizationId, products, onSaleCompleted
     event.preventDefault();
     setError(''); setMessage('');
     if (!cart.length) { setError('Add at least one product to the cart.'); return; }
-    if (cart.some(item => !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0 || Number(item.quantity) > item.stock)) {
+    if (cart.some(item => { const latest = productById.get(item.id); const available = latest ? Number(latest.quantity) : item.stock; return !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0 || Number(item.quantity) > available; })) {
       setError('Check each cart quantity. It must be greater than zero and cannot exceed available stock.'); return;
     }
     if (!validDiscount) { setError('Enter a valid discount that does not exceed the subtotal.'); return; }
