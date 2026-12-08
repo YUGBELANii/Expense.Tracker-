@@ -175,21 +175,16 @@ create policy stock_locations_admin_insert on public.stock_locations for insert 
   with check (public.has_org_role(organization_id, array['owner','admin','staff']));
 create policy stock_balances_member_read on public.stock_balances for select to authenticated
   using (public.is_org_member(organization_id));
-create policy stock_balances_authorized_insert on public.stock_balances for insert to authenticated
-  with check (public.has_org_role(organization_id, array['owner','admin','staff']));
-create policy stock_balances_authorized_update on public.stock_balances for update to authenticated
-  using (public.has_org_role(organization_id, array['owner','admin','staff']))
-  with check (public.has_org_role(organization_id, array['owner','admin','staff']));
 create policy stock_movements_member_read on public.stock_movements for select to authenticated
   using (public.is_org_member(organization_id));
-create policy stock_movements_authorized_insert on public.stock_movements for insert to authenticated
-  with check (public.has_org_role(organization_id, array['owner','admin','staff']));
 create policy purchase_batches_member_read on public.purchase_batches for select to authenticated
   using (public.is_org_member(organization_id));
 
 grant select, insert on public.stock_locations to authenticated;
-grant select, insert, update on public.stock_balances to authenticated;
-grant select, insert on public.stock_movements to authenticated;
+-- Stock balances and movement history are written only by the security-definer
+-- stock RPCs. Direct table writes would bypass the ledger and balance invariants.
+grant select on public.stock_balances, public.stock_movements to authenticated;
+revoke insert, update, delete on public.stock_balances, public.stock_movements from authenticated;
 grant select on public.purchase_batches to authenticated;
 revoke all on public.stock_locations, public.stock_balances, public.stock_movements, public.purchase_batches from anon;
 revoke insert, update, delete on public.purchase_batches from authenticated;
@@ -198,6 +193,7 @@ revoke insert, update, delete on public.purchase_batches from authenticated;
 -- 3. Canonical organization-aware RPCs.
 -- ---------------------------------------------------------------------------
 drop function if exists public.apply_stock_adjustments(uuid, jsonb, text);
+drop function if exists public.record_purchase(uuid, uuid, numeric, numeric, uuid, date, text, text, date, date, text);
 create or replace function public.apply_stock_adjustments(
   p_organization_id uuid, p_request_id uuid, p_adjustments jsonb, p_reason text
 )
@@ -206,7 +202,8 @@ language plpgsql security definer set search_path = ''
 as $function$
 declare
   v_item record; v_before numeric; v_after numeric; v_delta numeric; v_total numeric;
-  v_type text; v_exists boolean; v_unassigned_id uuid; v_source_before numeric; v_existing jsonb;
+  v_type text; v_exists boolean; v_unassigned_id uuid; v_source_before numeric;
+  v_existing jsonb; v_existing_reason text;
 begin
   if (select auth.uid()) is null or not public.has_org_role(p_organization_id, array['owner','admin','staff']) then
     raise exception 'Organization write access required' using errcode='42501';
@@ -227,14 +224,14 @@ begin
   insert into public.stock_adjustment_requests(organization_id,request_id,adjustments,reason,created_by)
     values (p_organization_id,p_request_id,p_adjustments,trim(p_reason),(select auth.uid()))
     on conflict (organization_id,request_id) do nothing;
-  select adjustments into v_existing from public.stock_adjustment_requests where organization_id=p_organization_id and request_id=p_request_id;
-  if v_existing is distinct from p_adjustments then
+  select adjustments, reason into v_existing, v_existing_reason from public.stock_adjustment_requests where organization_id=p_organization_id and request_id=p_request_id;
+  if v_existing is distinct from p_adjustments or v_existing_reason is distinct from trim(p_reason) then
     raise exception 'Request ID already used with different stock adjustments' using errcode='22023';
   end if;
   if exists (select 1 from public.stock_movements where organization_id=p_organization_id and request_id=p_request_id) then
     return query select m.product_id,m.location_id,m.quantity_before,m.quantity_after,p.quantity
       from public.stock_movements m join public.products p on p.organization_id=m.organization_id and p.id=m.product_id
-      where m.organization_id=p_organization_id and m.request_id=p_request_id and m.movement_type <> 'reconciliation'
+      where m.organization_id=p_organization_id and m.request_id=p_request_id
       order by m.created_at;
     return;
   end if;
@@ -301,10 +298,8 @@ begin
 end;
 $function$;
 
-drop function if exists public.record_purchase(uuid, uuid, numeric, numeric, uuid, date, text, text, date, date, text);
-
-revoke all on function public.apply_stock_adjustments(uuid,jsonb,text) from public,anon;
-revoke all on function public.record_purchase(uuid,uuid,numeric,numeric,uuid,date,text,text,date,date,text) from public,anon;
+revoke all on function public.apply_stock_adjustments(uuid,uuid,jsonb,text) from public,anon;
+revoke all on function public.record_purchase(uuid,uuid,uuid,numeric,numeric,uuid,date,text,text,date,date,text) from public,anon;
 grant execute on function public.apply_stock_adjustments(uuid,uuid,jsonb,text) to authenticated;
 grant execute on function public.record_purchase(uuid,uuid,uuid,numeric,numeric,uuid,date,text,text,date,date,text) to authenticated;
 
@@ -316,7 +311,7 @@ create table if not exists public.stock_audits (
 );
 create unique index if not exists stock_audits_organization_id_id_uidx on public.stock_audits (organization_id,id);
 create table if not exists public.stock_audit_items (
-  id uuid primary key default gen_random_uuid(), audit_id uuid not null references public.stock_audits(id) on delete cascade, organization_id uuid not null, product_id uuid not null, expected_quantity numeric not null default 0, counted_quantity numeric, counted_by uuid references auth.users(id), counted_at timestamptz, variance numeric generated always as (coalesce(counted_quantity,0)-expected_quantity) stored, unique(audit_id,product_id), foreign key (organization_id,product_id) references public.products(organization_id,id), foreign key (organization_id,audit_id) references public.stock_audits(organization_id,id)
+  id uuid primary key default gen_random_uuid(), audit_id uuid not null references public.stock_audits(id) on delete cascade, organization_id uuid not null, product_id uuid not null, expected_quantity numeric not null default 0, counted_quantity numeric, counted_by uuid references auth.users(id), counted_at timestamptz, variance numeric generated always as (case when counted_quantity is null then null else counted_quantity-expected_quantity end) stored, unique(audit_id,product_id), foreign key (organization_id,product_id) references public.products(organization_id,id), foreign key (organization_id,audit_id) references public.stock_audits(organization_id,id)
 );
 create index if not exists stock_audits_org_created_idx on public.stock_audits(organization_id,created_at desc);
 create index if not exists stock_audit_items_audit_idx on public.stock_audit_items(audit_id);
