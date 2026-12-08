@@ -16,6 +16,12 @@ create table if not exists public.stock_ownership_mappings (
 create unique index if not exists stock_ownership_mappings_source_uidx
   on public.stock_ownership_mappings(source_table, source_id, coalesce(source_location_id, '00000000-0000-0000-0000-000000000000'::uuid));
 
+-- This is an operator-controlled migration ledger, not an application table.
+-- Keep it out of the authenticated API; use the SQL editor/service role to
+-- record owner-approved mappings.
+alter table public.stock_ownership_mappings enable row level security;
+revoke all on public.stock_ownership_mappings from public, anon, authenticated;
+
 -- Review unresolved rows. Do not replace these queries with an automatic
 -- organization selection. Insert mappings only after an owner has approved
 -- the evidence and reason for each row.
