@@ -154,7 +154,7 @@ export default function App() {
   },[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
   const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
-  const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);
+  const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);\n  const [membershipError,setMembershipError]=useState('');\n  const [membershipAttempt,setMembershipAttempt]=useState(0);
   const [businessSetup,setBusinessSetup]=useState({ businessType:'', completed:false, capabilities:{}, available:true });
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
   const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
@@ -181,16 +181,20 @@ export default function App() {
   },[]);
   useEffect(()=>{
     let cancelled=false;
+    const timeout=(promise,label)=>Promise.race([
+      promise,
+      new Promise((_,reject)=>window.setTimeout(()=>reject(new Error(label+' timed out. Check your connection and retry.')),12000))
+    ]);
     async function loadMembership(){
-      setMembership(null);setOrg(null);setMembershipReady(false);
+      setMembership(null);setOrg(null);setMembershipReady(false);setMembershipError('');
       if(!session?.user){setMembershipReady(true);return;}
       try{
         let rows;
         try {
-          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id));
+          rows=await timeout(read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id)),'Organization access');
         } catch (extendedError) {
-          // Existing deployments remain usable until the additive setup migration is applied.
-          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address)').eq('user_id',session.user.id));
+          if (/timed out/i.test(extendedError.message)) throw extendedError;
+          rows=await timeout(read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address)').eq('user_id',session.user.id)),'Organization access');
           if (!cancelled) setBusinessSetup({ businessType:'', completed:false, capabilities:{}, available:false, error:extendedError.message });
         }
         if(cancelled)return;
@@ -210,10 +214,10 @@ export default function App() {
           if (organization.business_setup_completed !== true) setTab('settings');
         }
         setMembershipReady(true);
-      }catch(e){if(!cancelled){setError('Could not load organization access: '+e.message);setMembershipReady(true);}}
+      }catch(e){if(!cancelled){setMembershipError(e.message||'Could not load organization access.');setMembershipReady(true);}}
     }
     loadMembership();return ()=>{cancelled=true;};
-  },[session]);
+  },[session,membershipAttempt]);
 
   const load=useCallback(async()=>{
     if(!membership?.organization_id)return;
@@ -364,10 +368,14 @@ export default function App() {
   }
   async function savePurchase(e){
     e.preventDefault();setError('');setNotice('');
+    if(!purchase.product_id || !purchase.quantity || Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
     try{
-      const args={p_organization_id:membership.organization_id,p_request_id:uid(),p_product_id:purchase.product_id,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null};
-      await read(sb.rpc('record_purchase',args));setNotice('Purchase recorded. It does not automatically change stock.');setPurchase({...purchase,quantity:'',invoice_no:'',batch_number:'',note:''});await load();
-    }catch(e2){setError('Purchase could not be recorded: '+e2.message);}
+      const locationId=purchase.location_id || locations[0]?.id || '';
+      const args={p_organization_id:membership.organization_id,p_request_id:uid(),p_product_id:purchase.product_id,p_location_id:locationId||null,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null};
+      await read(sb.rpc('receive_stock',args));
+      setNotice('Stock received. Purchase and stock movement were recorded together.');
+      setPurchase({...purchase,quantity:'',invoice_no:'',batch_number:'',note:''});await load();
+    }catch(e2){setError('Stock receipt failed: '+e2.message);}
   }
   async function saveStock(e){
     e.preventDefault();setError('');setNotice('');
@@ -389,7 +397,8 @@ export default function App() {
   if(!authReady)return <main><p>Loading authentication…</p></main>;
   if(!sb)return <main><section className="admin-card"><h1>Supabase configuration missing</h1><p>Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in your environment.</p></section></main>;
   if(!session)return registrationOpen ? <Registration darkMode={darkMode} onToggleTheme={toggleTheme} onBack={()=>setRegistrationOpen(false)}/> : <Login darkMode={darkMode} onToggleTheme={toggleTheme} onRegister={()=>setRegistrationOpen(true)}/>;
-  if(!membershipReady)return <main><p>Loading organization access…</p></main>;
+  if(!membershipReady)return <main className="access-loading"><div className="access-skeleton" aria-hidden="true"><i/><i/><i/></div><p>Connecting to your workspace…</p><small>Checking your organization membership</small></main>;
+  if(membershipError)return <main className="access-loading"><section className="admin-card"><h1>We couldn't load your workspace</h1><p>{membershipError}</p><p className="hint">Your data has not been changed. Check your connection and try again.</p><button className="btn" type="button" onClick={()=>setMembershipAttempt(value=>value+1)}>Retry connection</button><button className="btn ghost" type="button" onClick={()=>sb.auth.signOut()}>Sign out</button></section></main>;
   if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setProfileDraft({name:organization.name || '',contact_email:organization.contact_email || '',contact_phone:organization.contact_phone || '',address:organization.address || ''});setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
 
   const tabs=[['products','Products','Catalogue','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchases','Purchase history','↗'],['stock','Stock control','Locations and movements','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business settings','Profile & setup','⚙']];
@@ -480,11 +489,11 @@ export default function App() {
       <h2 className="sec">Supplier directory</h2><div className="wrap dt"><table><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Contact</th><th>Status</th></tr></thead><tbody>{suppliers.map(s=><tr key={s.id}><td>{s.name}</td><td>{s.phone||'—'}</td><td>{s.email||'—'}</td><td>{s.contact_person||'—'}</td><td>{s.active?'Active':'Archived'}</td></tr>)}</tbody></table></div>
     </section>}
     {tab==='purchases'&&<section className="panel">
-      {isAdmin&&<form className="admin-card f" onSubmit={savePurchase}><h2>Record purchase</h2><div className="grid"><label className="full">Product<select value={purchase.product_id} onChange={e=>setPurchase({...purchase,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Supplier<select value={purchase.supplier_id} onChange={e=>setPurchase({...purchase,supplier_id:e.target.value})}><option value="">No supplier</option>{suppliers.filter(s=>s.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Quantity<input type="number" min="0.001" step="any" value={purchase.quantity} onChange={e=>setPurchase({...purchase,quantity:e.target.value})} required/></label><label>Buy price per unit<input type="number" min="0" step="any" value={purchase.buy_price} onChange={e=>setPurchase({...purchase,buy_price:e.target.value})}/></label><label>Purchase date<input type="date" value={purchase.purchase_date} onChange={e=>setPurchase({...purchase,purchase_date:e.target.value})}/></label><details className="advanced-fields"><summary>Batch, invoice and expiry details</summary><div className="grid advanced-grid"><label>Invoice no.<input value={purchase.invoice_no} onChange={e=>setPurchase({...purchase,invoice_no:e.target.value})}/></label><label>Batch number<input value={purchase.batch_number} onChange={e=>setPurchase({...purchase,batch_number:e.target.value})}/></label><label>Manufacturing date<input type="date" value={purchase.manufacturing_date} onChange={e=>setPurchase({...purchase,manufacturing_date:e.target.value})}/></label><label>Expiry date<input type="date" value={purchase.expiry_date} onChange={e=>setPurchase({...purchase,expiry_date:e.target.value})}/></label><label className="full">Note<input value={purchase.note} onChange={e=>setPurchase({...purchase,note:e.target.value})}/></label></div></details></div><button className="btn">Save purchase</button><p className="hint">Purchase records do not automatically increase stock. Record received quantities in Stock control.</p></form>}
-      <h2 className="sec">Purchase history</h2><div className="wrap dt"><table><thead><tr><th>Date</th><th>Product</th><th>Supplier</th><th>Qty</th><th>Buy price</th><th>Invoice</th><th>Expiry</th></tr></thead><tbody>{purchases.map(p=><tr key={p.id}><td>{p.purchase_date}</td><td>{p.products?.name}</td><td>{p.suppliers?.name||'—'}</td><td>{p.quantity} {p.products?.unit}</td><td>{p.buy_price==null?'—':money(p.buy_price)}</td><td>{p.invoice_no||'—'}</td><td>{p.expiry_date||'—'}</td></tr>)}</tbody></table></div>
+      {isAdmin&&<form className="admin-card f receive-stock-form" onSubmit={savePurchase}><p className="eyebrow">Everyday stock operation</p><h2>Receive stock</h2><p className="hint">Record a delivery once. The purchase history and stock balance update together.</p><div className="grid"><label className="full">Product<select value={purchase.product_id} onChange={e=>setPurchase({...purchase,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Supplier<select value={purchase.supplier_id} onChange={e=>setPurchase({...purchase,supplier_id:e.target.value})}><option value="">Supplier not specified</option>{suppliers.filter(s=>s.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Received quantity<input type="number" min="0.001" step="any" value={purchase.quantity} onChange={e=>setPurchase({...purchase,quantity:e.target.value})} placeholder="e.g. 24" required/></label><label>Purchase cost per unit (₹)<input type="number" min="0" step="any" value={purchase.buy_price} onChange={e=>setPurchase({...purchase,buy_price:e.target.value})} placeholder="Optional"/></label><label>Stock location<select value={purchase.location_id||locations[0]?.id||''} onChange={e=>setPurchase({...purchase,location_id:e.target.value})}><option value="">Default location</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label>Purchase date<input type="date" value={purchase.purchase_date} onChange={e=>setPurchase({...purchase,purchase_date:e.target.value})}/></label><div className="full receive-stock-extra"><h3>Invoice and batch details (optional)</h3><div className="grid"><label>Invoice / bill reference<input value={purchase.invoice_no} onChange={e=>setPurchase({...purchase,invoice_no:e.target.value})} placeholder="Invoice number"/></label><label>Batch number<input value={purchase.batch_number} onChange={e=>setPurchase({...purchase,batch_number:e.target.value})}/></label><label>Manufacturing date<input type="date" value={purchase.manufacturing_date} onChange={e=>setPurchase({...purchase,manufacturing_date:e.target.value})}/></label><label>Expiry date<input type="date" value={purchase.expiry_date} onChange={e=>setPurchase({...purchase,expiry_date:e.target.value})}/></label><label className="full">Note<input value={purchase.note} onChange={e=>setPurchase({...purchase,note:e.target.value})}/></label></div></div></div><button className="btn">Receive stock</button></form>}
+      <h2 className="sec">Purchase and supplier history</h2><div className="wrap dt"><table><thead><tr><th>Date</th><th>Product</th><th>Supplier</th><th>Qty</th><th>Buy price</th><th>Invoice</th><th>Expiry</th></tr></thead><tbody>{purchases.map(p=><tr key={p.id}><td>{p.purchase_date}</td><td>{p.products?.name}</td><td>{p.suppliers?.name||'—'}</td><td>{p.quantity} {p.products?.unit}</td><td>{p.buy_price==null?'—':money(p.buy_price)}</td><td>{p.invoice_no||'—'}</td><td>{p.expiry_date||'—'}</td></tr>)}</tbody></table></div>
     </section>}
     {tab==='stock'&&<section className="panel">
-      {isAdmin&&<form className="admin-card f" onSubmit={saveStock}><h2>Adjust stock</h2><div className="grid"><label>Product<select value={adjustment.product_id} onChange={e=>setAdjustment({...adjustment,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Location<select value={adjustment.location_id} onChange={e=>setAdjustment({...adjustment,location_id:e.target.value})}><option value="">Create Unassigned automatically</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label>Operation<select value={adjustment.mode} onChange={e=>setAdjustment({...adjustment,mode:e.target.value})}><option value="add">Add quantity</option><option value="set">Set exact quantity</option><option value="reconcile">Reconcile physical count</option></select></label><label>Quantity<input type="number" min="0" step="any" value={adjustment.quantity} onChange={e=>setAdjustment({...adjustment,quantity:e.target.value})} required/></label><label className="full">Reason<input value={adjustment.reason} onChange={e=>setAdjustment({...adjustment,reason:e.target.value})} required/></label></div><button className="btn">Save stock adjustment</button></form>}
+      {isAdmin&&<form className="admin-card f" onSubmit={saveStock}><p className="eyebrow">Corrections and counts</p><h2>Update stock quantity</h2><p className="hint">Use this for physical counts or corrections. For new deliveries, use Receive stock.</p><div className="grid"><label className="full">Product<select value={adjustment.product_id} onChange={e=>setAdjustment({...adjustment,product_id:e.target.value})} required><option value="">Choose product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Location<select value={adjustment.location_id} onChange={e=>setAdjustment({...adjustment,location_id:e.target.value})} required><option value="">Choose location</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label>Action<select value={adjustment.mode} onChange={e=>setAdjustment({...adjustment,mode:e.target.value})}><option value="set">Set actual quantity</option><option value="reconcile">Reconcile physical count</option><option value="add">Add missing quantity</option></select></label><label>Quantity<input type="number" min="0" step="any" value={adjustment.quantity} onChange={e=>setAdjustment({...adjustment,quantity:e.target.value})} placeholder="Enter quantity" required/></label><label className="full">Why is this changing? <select value={adjustment.reason} onChange={e=>setAdjustment({...adjustment,reason:e.target.value})} required><option value="">Choose a reason</option><option value="Physical stock count">Physical stock count</option><option value="Damaged or expired stock">Damaged or expired stock</option><option value="Correction after verification">Correction after verification</option><option value="Other stock correction">Other stock correction</option></select></label></div><button className="btn">Save stock update</button></form>}
       <h2 className="sec">Stock by location</h2><div className="wrap dt"><table><thead><tr><th>Product</th><th>Location</th><th>Quantity</th></tr></thead><tbody>{balances.map((b,i)=><tr key={i}><td>{products.find(p=>p.id===b.product_id)?.name||'Product'}</td><td>{locations.find(l=>l.id===b.location_id)?.name||'Location'}</td><td>{b.quantity}</td></tr>)}</tbody></table></div>
     </section>}
     <footer className="hint" style={{marginTop:24}}>Data is isolated by organization and protected by Supabase Row Level Security.</footer>
