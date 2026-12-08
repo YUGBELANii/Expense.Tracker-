@@ -45,6 +45,12 @@ create table if not exists public.sale_items (
     references public.products(organization_id, id) on delete restrict
 );
 
+alter table public.stock_movements
+  drop constraint if exists stock_movements_movement_type_check;
+alter table public.stock_movements
+  add constraint stock_movements_movement_type_check
+  check (movement_type = any (array['opening','add','set','reconciliation','sale']::text[]));
+
 create index if not exists sales_org_created_idx
   on public.sales (organization_id, created_at desc);
 create index if not exists sale_items_org_sale_idx
