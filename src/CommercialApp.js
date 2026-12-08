@@ -4,12 +4,15 @@ import { barcodeDataUrl, generateInternalBarcode, normalizeBarcode, validateBarc
 import { BUSINESS_TYPES, CAPABILITY_KEYS, CAPABILITY_LABELS, getBusinessType, normalizeCapabilities } from './businessSetup';
 import StockAuditSection from './components/StockAuditSection';
 import SalesSection from './components/SalesSection';
+import SuperAdminPanel from './SuperAdminPanel';
 import './sales.css';
 
 const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('en-CA');
 const uid = () => crypto.randomUUID();
 const read = async query => { const { data, error } = await query; if (error) throw error; return data; };
+// Use the host serving the app so confirmation links never fall back to Supabase's localhost Site URL.
+const authRedirectTo = () => window.location.origin;
 
 function BarcodePreview({ value }) {
   if (!value) return <p className="hint">No barcode assigned.</p>;
@@ -100,7 +103,7 @@ function Registration({ darkMode, onToggleTheme, onBack }) {
     if (!terms) { setError('Please accept the terms to create an account.'); return; }
     setBusy(true);
     try {
-      const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { full_name: fullName.trim() } } });
+      const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { full_name: fullName.trim() }, emailRedirectTo: authRedirectTo() } });
       if (authError) throw authError;
       setSuccess(data.session ? 'Account created. Continue by creating your organization.' : 'Account created. Check your email to verify your address, then sign in.');
     } catch (e) { setError(e.message || 'Registration failed.'); }
@@ -113,14 +116,40 @@ function Login({ darkMode, onToggleTheme, onRegister }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+
   async function submit(event) {
-    event.preventDefault(); setBusy(true); setError('');
-    try { const { error: authError } = await sb.auth.signInWithPassword({ email, password }); if (authError) throw authError; }
-    catch (e) { setError(e.message || 'Sign in failed'); }
-    finally { setBusy(false); }
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice(''); setNeedsConfirmation(false);
+    try {
+      const { error: authError } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+      if (authError) {
+        if (/email not confirmed/i.test(authError.message || '')) setNeedsConfirmation(true);
+        throw authError;
+      }
+    } catch (e) {
+      setError(/email not confirmed/i.test(e.message || '')
+        ? 'Your email address is not verified yet. Check your inbox or resend the confirmation email below.'
+        : (e.message || 'Sign in failed'));
+    } finally { setBusy(false); }
   }
-  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>VyapiOne</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required /></label></div>{error && <p className="err">{error}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button><button className="btn ghost" type="button" onClick={onRegister}>Create a new account</button></form></section></main>;
+
+  async function resendConfirmation() {
+    if (!email.trim()) { setError('Enter your email address first.'); return; }
+    setResending(true); setError(''); setNotice('');
+    try {
+      const { error: resendError } = await sb.auth.resend({ type: 'signup', email: email.trim(), options: { emailRedirectTo: authRedirectTo() } });
+      if (resendError) throw resendError;
+      setNotice('Confirmation email requested. Check your inbox and spam folder, then open the latest verification link.');
+    } catch (e) {
+      setError(e.message || 'Could not resend the confirmation email. Try again later.');
+    } finally { setResending(false); }
+  }
+
+  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>VyapiOne</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required /></label></div>{error && <p className="err" role="alert">{error}</p>}{notice && <p className="notice ok" role="status">{notice}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button>{needsConfirmation && <button className="btn ghost" type="button" onClick={resendConfirmation} disabled={resending}>{resending?'Sending…':'Resend confirmation email'}</button>}<button className="btn ghost" type="button" onClick={onRegister}>Create a new account</button></form></section></main>;
 }
 
 function OrganizationCreate({ darkMode, onToggleTheme, onCreated }) {
@@ -155,6 +184,7 @@ export default function App() {
     try{localStorage.setItem('commercial-theme',theme);}catch{}
   },[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
+  const [superAdminStatus,setSuperAdminStatus]=useState('checking');
   const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
   const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);
   const [membershipError,setMembershipError]=useState('');
@@ -185,6 +215,26 @@ export default function App() {
     const {data:sub}=sb.auth.onAuthStateChange((_event,next)=>setSession(next));
     return ()=>sub.subscription.unsubscribe();
   },[]);
+  useEffect(()=>{
+    let cancelled=false;
+    if(!session?.user){setSuperAdminStatus('no');return ()=>{cancelled=true;};}
+    setSuperAdminStatus('checking');
+    sb.rpc('get_super_admin_overview').then(({data,error})=>{
+      if(cancelled)return;
+      setSuperAdminStatus(!error && data ? 'yes' : 'no');
+    }).catch(()=>{if(!cancelled)setSuperAdminStatus('no');});
+    return ()=>{cancelled=true;};
+  },[session]);
+  useEffect(()=>{
+    if(!window.va)return;
+    let route='/login';
+    if(!session) route=registrationOpen?'/register':'/login';
+    else if(superAdminStatus==='yes') route='/super-admin';
+    else if(!membershipReady) route='/workspace/loading';
+    else if(!membership) route='/organization/create';
+    else route='/workspace/'+tab;
+    window.va('pageview',{route,path:window.location.pathname+route});
+  },[session,registrationOpen,superAdminStatus,membershipReady,membership,tab]);
   useEffect(()=>{
     let cancelled=false;
     const timeout=(promise,label)=>Promise.race([
@@ -423,6 +473,8 @@ export default function App() {
 
   if(!authReady)return <main><p>Loading authentication…</p></main>;
   if(!sb)return <main><section className="admin-card"><h1>Supabase configuration missing</h1><p>Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in your environment.</p></section></main>;
+  if(session && superAdminStatus==='checking')return <main className="access-loading"><p>Checking platform permissions…</p></main>;
+  if(session && superAdminStatus==='yes')return <SuperAdminPanel user={session.user} onSignOut={()=>sb.auth.signOut()}/>;
   if(!session)return registrationOpen ? <Registration darkMode={darkMode} onToggleTheme={toggleTheme} onBack={()=>setRegistrationOpen(false)}/> : <Login darkMode={darkMode} onToggleTheme={toggleTheme} onRegister={()=>setRegistrationOpen(true)}/>;
   if(!membershipReady)return <main className="access-loading"><div className="access-skeleton" aria-hidden="true"><i/><i/><i/></div><p>Connecting to your workspace…</p><small>Checking your organization membership</small></main>;
   if(membershipError)return <main className="access-loading"><section className="admin-card"><h1>We couldn't load your workspace</h1><p>{membershipError}</p><p className="hint">Your data has not been changed. Check your connection and try again.</p><button className="btn" type="button" onClick={()=>setMembershipAttempt(value=>value+1)}>Retry connection</button><button className="btn ghost" type="button" onClick={()=>sb.auth.signOut()}>Sign out</button></section></main>;
