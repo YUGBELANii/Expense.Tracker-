@@ -174,14 +174,14 @@ begin
         v_product.name, v_product.quantity, v_item.quantity using errcode='23514';
     end if;
 
-    v_line_total := round(v_item.quantity * v_product.sell_price, 2);
+    v_line_total := round(v_item.quantity * round(v_product.sell_price, 2), 2);
     v_subtotal := v_subtotal + v_line_total;
     v_lines := v_lines || jsonb_build_array(jsonb_build_object(
       'product_id', v_product.id,
       'name', v_product.name,
       'unit', v_product.unit,
       'quantity', v_item.quantity,
-      'unit_price', v_product.sell_price,
+      'unit_price', round(v_product.sell_price, 2),
       'line_total', v_line_total
     ));
   end loop;
@@ -297,8 +297,8 @@ begin
       quantity, unit_price, line_total
     )
     select p_organization_id, v_sale_id, v_product.id, v_product.name, v_product.unit,
-      v_item.quantity, v_product.sell_price,
-      round(v_item.quantity * v_product.sell_price, 2);
+      v_item.quantity, round(v_product.sell_price, 2),
+      round(v_item.quantity * round(v_product.sell_price, 2), 2);
   end loop;
 
   return query select v_sale_id, v_invoice_number, v_total, false;
