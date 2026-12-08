@@ -110,3 +110,71 @@
   .sales-invoice-paper { color: #17201d !important; background: #fff !important; box-shadow: none !important; }
   .sales-invoice-paper table { min-width: 0 !important; }
 }
+
+
+/* Follow-up POS and invoice layout correction. Avoid nested scroll regions
+   in the cart; let the page own vertical scrolling on every breakpoint. */
+.sales-section, .sales-layout, .sales-catalogue { min-width: 0; }
+.sales-layout { grid-template-columns: minmax(0, 1fr) minmax(340px, 410px); }
+.sales-toolbar { min-width: 0; align-items: stretch; flex-direction: column; }
+.sales-toolbar > div { width: 100%; }
+.sales-toolbar input { width: 100%; max-width: none; min-width: 0; }
+.sales-cart {
+  position: static;
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+.sales-cart-lines {
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+.sales-product-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.sales-cart-line { grid-template-columns: minmax(0, 1fr) 82px auto; }
+.sales-invoice {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, calc(100vw - 36px));
+  height: min(90dvh, 920px);
+  max-height: 90dvh;
+  overflow: hidden;
+  padding: 0;
+}
+.sales-invoice-actions {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: 0 0 auto;
+  padding: 12px 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+.sales-invoice-paper {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  border-radius: 0;
+}
+@media (max-width: 1200px) {
+  .sales-layout { grid-template-columns: minmax(0, 1fr); }
+  .sales-cart { position: static; }
+}
+@media (max-width: 600px) {
+  .sales-invoice {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .sales-invoice-actions { justify-content: stretch; gap: 8px; padding: 10px; }
+  .sales-invoice-actions .btn { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
+  .sales-invoice-paper { padding: 16px; }
+  .sales-cart-line { grid-template-columns: minmax(0, 1fr) 76px; }
+}
+@media print {
+  .sales-invoice { display: block; width: 100%; height: auto; max-height: none; overflow: visible; padding: 0; }
+  .sales-invoice-paper { overflow: visible; }
+}
