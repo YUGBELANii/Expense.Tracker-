@@ -4,6 +4,7 @@ import { barcodeDataUrl, generateInternalBarcode, normalizeBarcode, validateBarc
 import { BUSINESS_TYPES, CAPABILITY_KEYS, CAPABILITY_LABELS, getBusinessType, normalizeCapabilities } from './businessSetup';
 import StockAuditSection from './components/StockAuditSection';
 import SalesSection from './components/SalesSection';
+import SuperAdminPanel from './SuperAdminPanel';
 import './sales.css';
 
 const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -155,6 +156,7 @@ export default function App() {
     try{localStorage.setItem('commercial-theme',theme);}catch{}
   },[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
+  const [superAdminStatus,setSuperAdminStatus]=useState('checking');
   const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
   const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);
   const [membershipError,setMembershipError]=useState('');
@@ -185,6 +187,26 @@ export default function App() {
     const {data:sub}=sb.auth.onAuthStateChange((_event,next)=>setSession(next));
     return ()=>sub.subscription.unsubscribe();
   },[]);
+  useEffect(()=>{
+    let cancelled=false;
+    if(!session?.user){setSuperAdminStatus('no');return ()=>{cancelled=true;};}
+    setSuperAdminStatus('checking');
+    sb.rpc('get_super_admin_overview').then(({data,error})=>{
+      if(cancelled)return;
+      setSuperAdminStatus(!error && data ? 'yes' : 'no');
+    }).catch(()=>{if(!cancelled)setSuperAdminStatus('no');});
+    return ()=>{cancelled=true;};
+  },[session]);
+  useEffect(()=>{
+    if(!window.va)return;
+    let route='/login';
+    if(!session) route=registrationOpen?'/register':'/login';
+    else if(superAdminStatus==='yes') route='/super-admin';
+    else if(!membershipReady) route='/workspace/loading';
+    else if(!membership) route='/organization/create';
+    else route='/workspace/'+tab;
+    window.va('pageview',{route,path:window.location.pathname+route});
+  },[session,registrationOpen,superAdminStatus,membershipReady,membership,tab]);
   useEffect(()=>{
     let cancelled=false;
     const timeout=(promise,label)=>Promise.race([
@@ -423,6 +445,8 @@ export default function App() {
 
   if(!authReady)return <main><p>Loading authentication…</p></main>;
   if(!sb)return <main><section className="admin-card"><h1>Supabase configuration missing</h1><p>Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in your environment.</p></section></main>;
+  if(session && superAdminStatus==='checking')return <main className="access-loading"><p>Checking platform permissions…</p></main>;
+  if(session && superAdminStatus==='yes')return <SuperAdminPanel user={session.user} onSignOut={()=>sb.auth.signOut()}/>;
   if(!session)return registrationOpen ? <Registration darkMode={darkMode} onToggleTheme={toggleTheme} onBack={()=>setRegistrationOpen(false)}/> : <Login darkMode={darkMode} onToggleTheme={toggleTheme} onRegister={()=>setRegistrationOpen(true)}/>;
   if(!membershipReady)return <main className="access-loading"><div className="access-skeleton" aria-hidden="true"><i/><i/><i/></div><p>Connecting to your workspace…</p><small>Checking your organization membership</small></main>;
   if(membershipError)return <main className="access-loading"><section className="admin-card"><h1>We couldn't load your workspace</h1><p>{membershipError}</p><p className="hint">Your data has not been changed. Check your connection and try again.</p><button className="btn" type="button" onClick={()=>setMembershipAttempt(value=>value+1)}>Retry connection</button><button className="btn ghost" type="button" onClick={()=>sb.auth.signOut()}>Sign out</button></section></main>;
