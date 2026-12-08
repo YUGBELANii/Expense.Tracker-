@@ -1,0 +1,178 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { sb } from '../lib/supabase';
+
+const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const uid = () => crypto.randomUUID();
+
+function Invoice({ sale, onClose }) {
+  const snapshot = sale.invoice_snapshot || {};
+  const business = snapshot.business || {};
+  const customer = snapshot.customer || {};
+  const items = snapshot.items || [];
+  return <div className="sales-modal-backdrop" role="presentation" onClick={onClose}>
+    <section className="admin-card sales-invoice" role="dialog" aria-modal="true" aria-label="Invoice" onClick={event => event.stopPropagation()}>
+      <div className="sales-invoice-actions no-print">
+        <button className="btn ghost small" type="button" onClick={() => window.print()}>Print / Save PDF</button>
+        <button className="btn ghost small" type="button" onClick={onClose}>Close</button>
+      </div>
+      <div className="sales-invoice-paper">
+        <p className="eyebrow">TAX INVOICE / SALES RECEIPT</p>
+        <h1>{business.name || 'Business'}</h1>
+        {business.address && <p>{business.address}</p>}
+        <p>{[business.phone, business.email].filter(Boolean).join(' · ')}</p>
+        <hr />
+        <div className="sales-invoice-meta"><b>{snapshot.invoice_number || sale.invoice_number}</b><span>{new Date(snapshot.issued_at || sale.created_at).toLocaleString('en-IN')}</span></div>
+        {(customer.name || customer.phone) && <p>Customer: {[customer.name, customer.phone].filter(Boolean).join(' · ')}</p>}
+        <table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
+          {items.map((item, index) => <tr key={item.product_id || index}><td>{item.name}<small>{item.unit}</small></td><td>{item.quantity}</td><td>{money(item.unit_price)}</td><td>{money(item.line_total)}</td></tr>)}
+        </tbody></table>
+        <div className="sales-invoice-totals"><p><span>Subtotal</span><b>{money(snapshot.subtotal)}</b></p>{Number(snapshot.discount_amount)>0&&<p><span>Discount</span><b>-{money(snapshot.discount_amount)}</b></p>}<p className="grand"><span>Total</span><b>{money(snapshot.total_amount)}</b></p></div>
+        <p>Payment: {(snapshot.payment_method || sale.payment_method || '').replace('_',' ')}</p>
+        <p className="sales-thanks">Thank you for your business.</p>
+      </div>
+    </section>
+  </div>;
+}
+
+export default function SalesSection({ organizationId, organization, products, onSaleCompleted }) {
+  const [cart, setCart] = useState([]);
+  const [search, setSearch] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [discount, setDiscount] = useState('0');
+  const [sales, setSales] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [invoice, setInvoice] = useState(null);
+  const requestId = useRef(null);
+
+  const filteredProducts = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return products.filter(product => Number(product.quantity) > 0 &&
+      (!term || `${product.name} ${product.category || ''} ${product.barcode || ''}`.toLowerCase().includes(term)));
+  }, [products, search]);
+
+  const subtotal = cart.reduce((sum, item) => sum + item.quantity * item.sell_price, 0);
+  const discountValue = Number(discount || 0);
+  const total = Math.max(0, subtotal - (Number.isFinite(discountValue) ? discountValue : 0));
+
+  async function loadSales() {
+    const { data, error: queryError } = await sb.from('sales')
+      .select('id,invoice_number,status,payment_method,subtotal,discount_amount,total_amount,created_at,invoice_snapshot')
+      .eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(100);
+    if (queryError) throw queryError;
+    setSales(data || []);
+  }
+
+  useEffect(() => {
+    let active = true;
+    sb.from('sales').select('id,invoice_number,status,payment_method,subtotal,discount_amount,total_amount,created_at,invoice_snapshot')
+      .eq('organization_id', organizationId).order('created_at', { ascending: false }).limit(100)
+      .then(({ data, error: queryError }) => {
+        if (!active) return;
+        if (queryError) setError('Could not load sales: ' + queryError.message);
+        else setSales(data || []);
+      });
+    return () => { active = false; };
+  }, [organizationId]);
+
+  function addToCart(product) {
+    setError(''); setMessage('');
+    setCart(current => {
+      const existing = current.find(item => item.id === product.id);
+      if (existing) return current.map(item => item.id === product.id
+        ? { ...item, quantity: Math.min(Number(product.quantity), item.quantity + 1) } : item);
+      return [...current, { id: product.id, name: product.name, unit: product.unit, sell_price: Number(product.sell_price), stock: Number(product.quantity), quantity: 1 }];
+    });
+  }
+
+  function updateQuantity(productId, value) {
+    const quantity = Number(value);
+    if (!Number.isFinite(quantity) || quantity <= 0) return;
+    setCart(current => current.map(item => item.id === productId
+      ? { ...item, quantity: Math.min(item.stock, quantity) } : item));
+  }
+
+  async function completeSale(event) {
+    event.preventDefault();
+    setError(''); setMessage('');
+    if (!cart.length) { setError('Add at least one product to the cart.'); return; }
+    if (!Number.isFinite(discountValue) || discountValue < 0 || discountValue > subtotal) { setError('Enter a valid discount that does not exceed the subtotal.'); return; }
+    setBusy(true);
+    const id = requestId.current || (requestId.current = uid());
+    try {
+      const { data, error: rpcError } = await sb.rpc('create_counter_sale', {
+        p_organization_id: organizationId,
+        p_request_id: id,
+        p_items: cart.map(item => ({ product_id: item.id, quantity: item.quantity })),
+        p_payment_method: paymentMethod,
+        p_customer_name: customerName.trim() || null,
+        p_customer_phone: customerPhone.trim() || null,
+        p_discount_amount: discountValue
+      });
+      if (rpcError) throw rpcError;
+      const result = Array.isArray(data) ? data[0] : data;
+      requestId.current = null;
+      setMessage(`Sale saved · ${result.invoice_number}`);
+      setCart([]); setCustomerName(''); setCustomerPhone(''); setDiscount('0');
+      await loadSales();
+      await onSaleCompleted?.();
+      const selected = (await sb.from('sales').select('id,invoice_number,payment_method,total_amount,created_at,invoice_snapshot').eq('organization_id', organizationId).eq('id', result.sale_id).single());
+      if (!selected.error) setInvoice(selected.data);
+    } catch (saleError) {
+      setError('Sale was not completed: ' + saleError.message);
+    } finally { setBusy(false); }
+  }
+
+  async function showInvoice(saleId) {
+    const { data, error: queryError } = await sb.from('sales')
+      .select('id,invoice_number,payment_method,total_amount,created_at,invoice_snapshot')
+      .eq('organization_id', organizationId).eq('id', saleId).single();
+    if (queryError) { setError('Could not open invoice: ' + queryError.message); return; }
+    setInvoice(data);
+  }
+
+  return <section className="panel sales-section">
+    <div className="sales-layout">
+      <div className="sales-catalogue">
+        <div className="admin-card sales-toolbar"><div><p className="eyebrow">Point of sale</p><h2>New counter sale</h2><p className="hint">Choose products from your existing inventory. Stock updates only after the sale is confirmed.</p></div><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search name, category or barcode" aria-label="Search sale products" /></div>
+        <div className="sales-product-grid">
+          {filteredProducts.map(product => <button className="sales-product-card" type="button" key={product.id} onClick={() => addToCart(product)}>
+            <span className="sales-product-name">{product.name}</span><span className="sales-product-price">{money(product.sell_price)}</span><small>{product.quantity} {product.unit} available</small>
+          </button>)}
+          {!filteredProducts.length && <p className="empty">No products with available stock match this search.</p>}
+        </div>
+      </div>
+      <form className="admin-card f sales-cart" onSubmit={completeSale}>
+        <div><p className="eyebrow">Current transaction</p><h2>Cart <span className="sales-cart-count">{cart.length}</span></h2></div>
+        <div className="sales-cart-lines">
+          {cart.map(item => <div className="sales-cart-line" key={item.id}>
+            <div><b>{item.name}</b><small>{money(item.sell_price)} / {item.unit}</small></div>
+            <input aria-label={`Quantity for ${item.name}`} type="number" min="0.001" step="any" max={item.stock} value={item.quantity} onChange={event => updateQuantity(item.id, event.target.value)} />
+            <button type="button" className="btn ghost small" onClick={() => setCart(current => current.filter(row => row.id !== item.id))}>Remove</button>
+          </div>)}
+          {!cart.length && <p className="empty">Your cart is empty. Add products to begin.</p>}
+        </div>
+        <div className="grid sales-customer-fields">
+          <label>Customer name (optional)<input value={customerName} onChange={event => setCustomerName(event.target.value)} maxLength="120" /></label>
+          <label>Phone (optional)<input type="tel" value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} maxLength="30" /></label>
+          <label>Payment method<select value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select></label>
+          <label>Discount (₹)<input type="number" min="0" step="0.01" max={subtotal} value={discount} onChange={event => setDiscount(event.target.value)} /></label>
+        </div>
+        <div className="sales-totals"><p><span>Subtotal</span><b>{money(subtotal)}</b></p><p><span>Discount</span><b>-{money(discountValue)}</b></p><p className="grand"><span>Total</span><b>{money(total)}</b></p></div>
+        {error && <p className="err">{error}</p>}{message && <p className="notice ok">{message}</p>}
+        <button className="btn" type="submit" disabled={busy || !cart.length}>{busy ? 'Processing sale…' : 'Complete sale & create invoice'}</button>
+      </form>
+    </div>
+    <div className="admin-card sales-history">
+      <div className="sales-history-heading"><div><p className="eyebrow">Recent activity</p><h2>Sales history</h2></div><button className="btn ghost small" type="button" onClick={() => loadSales().catch(e => setError(e.message))}>Refresh</button></div>
+      <div className="wrap dt"><table><thead><tr><th>Invoice</th><th>Date</th><th>Payment</th><th>Total</th><th>Receipt</th></tr></thead><tbody>
+        {sales.map(sale => <tr key={sale.id}><td><b>{sale.invoice_number}</b></td><td>{new Date(sale.created_at).toLocaleString('en-IN')}</td><td>{sale.payment_method.replace('_',' ')}</td><td>{money(sale.total_amount)}</td><td><button className="btn ghost small" type="button" onClick={() => showInvoice(sale.id)}>View invoice</button></td></tr>)}
+      </tbody></table></div>
+      {!sales.length && <p className="empty">No sales recorded yet.</p>}
+    </div>
+    {invoice && <Invoice sale={invoice} onClose={() => setInvoice(null)} />}
+  </section>;
+}
