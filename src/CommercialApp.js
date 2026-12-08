@@ -187,10 +187,10 @@ export default function App() {
       try{
         let rows;
         try {
-          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id));
+          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address,business_type,business_setup_completed,capabilities)').eq('user_id',session.user.id));
         } catch (extendedError) {
           // Existing deployments remain usable until the additive setup migration is applied.
-          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id));
+          rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,contact_email,contact_phone,address)').eq('user_id',session.user.id));
           if (!cancelled) setBusinessSetup({ businessType:'', completed:false, capabilities:{}, available:false, error:extendedError.message });
         }
         if(cancelled)return;
