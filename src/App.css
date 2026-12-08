@@ -1143,7 +1143,7 @@ body { overflow-x: hidden; }
   font-size: .98rem;
 }
 .commercial-app .receive-stock-form > .btn { align-self: stretch; width: 100%; }
-.commercial-app .access-loading {
+.access-loading {
   min-height: 70vh;
   display: flex;
   flex-direction: column;
@@ -1153,8 +1153,8 @@ body { overflow-x: hidden; }
   padding: 24px;
   text-align: center;
 }
-.commercial-app .access-loading .admin-card { width: min(100%, 440px); }
-.commercial-app .access-loading small { color: #71818d; }
+.access-loading .admin-card { width: min(100%, 440px); }
+.access-loading small { color: #71818d; }
 .access-skeleton { width: min(100%, 360px); display: grid; gap: 10px; margin-bottom: 12px; }
 .access-skeleton i {
   display: block;
