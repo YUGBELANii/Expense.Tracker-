@@ -1108,3 +1108,80 @@ body { background: var(--ci-bg); }
   .commercial-app .product-form-section .barcode-actions { display: grid; grid-template-columns: 1fr; }
   .commercial-app .product-form-section .barcode-actions .btn { width: 100%; }
 }
+
+
+/* Mobile operations hardening: prevent wide tables and nested layouts from
+   expanding the document beyond the device viewport. */
+html, body, #root { width: 100%; max-width: 100%; min-width: 0; }
+body { overflow-x: hidden; }
+.commercial-shell, .commercial-app, .commercial-app main,
+.commercial-app .panel, .commercial-app .admin-card,
+.commercial-app .grid, .commercial-app .grid > *,
+.commercial-app .wrap, .commercial-app .tools {
+  min-width: 0;
+  max-width: 100%;
+}
+.commercial-shell { width: 100%; overflow-x: clip; }
+.commercial-shell > .commercial-app { min-width: 0; max-width: 100%; }
+.commercial-app .wrap {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.commercial-app table { max-width: none; }
+.commercial-app .page-header,
+.commercial-app .header-actions,
+.commercial-app .receive-stock-form,
+.commercial-app .receive-stock-form .grid { min-width: 0; }
+.commercial-app .receive-stock-extra {
+  border-top: 1px solid var(--ci-border);
+  padding-top: 16px;
+}
+.commercial-app .receive-stock-extra h3 {
+  margin: 0 0 14px;
+  color: var(--ci-teal-dark);
+  font-size: .98rem;
+}
+.commercial-app .receive-stock-form > .btn { align-self: stretch; width: 100%; }
+.access-loading {
+  min-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+.access-loading .admin-card { width: min(100%, 440px); }
+.access-loading small { color: #71818d; }
+.access-skeleton { width: min(100%, 360px); display: grid; gap: 10px; margin-bottom: 12px; }
+.access-skeleton i {
+  display: block;
+  height: 13px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #e5edf0 20%, #f5f8f9 45%, #e5edf0 70%);
+  background-size: 220% 100%;
+  animation: access-shimmer 1.25s linear infinite;
+}
+.access-skeleton i:nth-child(2) { width: 78%; }
+.access-skeleton i:nth-child(3) { width: 56%; }
+@keyframes access-shimmer { to { background-position: -220% 0; } }
+@media (max-width: 760px) {
+  .commercial-app .dt table { min-width: 620px; }
+  .commercial-app .receive-stock-form .grid { grid-template-columns: minmax(0, 1fr); }
+  .commercial-app .receive-stock-form .grid .full { grid-column: 1 / -1; }
+  .commercial-app .stock-audit-row { min-width: 0; overflow-wrap: anywhere; }
+  .commercial-app .header-actions { min-width: 0; }
+  .commercial-app .header-actions > * { min-width: 0; }
+}
+@media (max-width: 420px) {
+  .commercial-shell > .commercial-app { padding-inline: 10px; }
+  .commercial-app .admin-card { padding: 12px; }
+  .commercial-app .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .commercial-app .mobile-title { font-size: .88rem; }
+  .commercial-app .receive-stock-form .btn { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .access-skeleton i { animation: none; }
+}
