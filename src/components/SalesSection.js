@@ -55,7 +55,7 @@ function Invoice({ sale, onClose }) {
   </div>;
 }
 
-export default function SalesSection({ organizationId, organization, products, onSaleCompleted }) {
+export default function SalesSection({ organizationId, products, onSaleCompleted }) {
   const [cart, setCart] = useState([]);
   const [search, setSearch] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
