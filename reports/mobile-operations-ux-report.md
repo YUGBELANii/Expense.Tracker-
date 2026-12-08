@@ -2,7 +2,7 @@
 
 **Project:** Commercial Inventory Core  
 **Branch:** `feature/mobile-operations-ux`  
-**Status:** Implementation prepared in a pull request; production deployment and database migration have not been performed.
+**Status:** PR #19 merged to main; the additive Supabase RPC migration was applied to the linked production project. A real stock receipt and physical-device visual QA remain outstanding.
 
 ## Why this work was needed
 
@@ -71,8 +71,8 @@ Both operations run in one database transaction. If either step fails, the trans
 
 ## Validation still required
 
-- GitHub Actions test and production-build checks.
-- Apply the new migration in a controlled Supabase deployment.
+- GitHub Actions tests and production build passed.
+- Supabase migration applied and RPC existence/execute privilege verified.
 - Test a real receipt with a product, supplier and location.
 - Verify the purchase batch, stock balance and stock movement are created once.
 - Retry the same request and verify no duplicate quantity is added.
