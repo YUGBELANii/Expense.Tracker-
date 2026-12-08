@@ -170,6 +170,8 @@ export default function App() {
   const [adjustment,setAdjustment]=useState({product_id:'',location_id:'',mode:'add',quantity:'',reason:''});
   const [setupDraftType,setSetupDraftType]=useState('');
   const [setupDraftCapabilities,setSetupDraftCapabilities]=useState({});
+  const [profileDraft,setProfileDraft]=useState({ name:'', contact_email:'', contact_phone:'', address:'' });
+  const [profileBusy,setProfileBusy]=useState(false);
 
   useEffect(()=>{
     if(!sb){setAuthReady(true);return;}
@@ -196,6 +198,7 @@ export default function App() {
         if(row){
           setMembership(row);setOrg(row.organizations);
           const organization = row.organizations || {};
+          setProfileDraft({ name:organization.name || '', contact_email:organization.contact_email || '', contact_phone:organization.contact_phone || '', address:organization.address || '' });
           setBusinessSetup({
             businessType: organization.business_type || '',
             completed: organization.business_setup_completed === true,
@@ -252,6 +255,27 @@ export default function App() {
     } catch (e) {
       setError('Business setup could not be saved: ' + e.message);
     } finally { setLoading(false); }
+  }
+  async function saveBusinessProfile(event) {
+    event.preventDefault();
+    if (!isAdmin || !membership?.organization_id) return;
+    const name = profileDraft.name.trim();
+    if (name.length < 2) { setError('Business name must contain at least 2 characters.'); return; }
+    setError(''); setNotice(''); setProfileBusy(true);
+    try {
+      const payload = {
+        name,
+        contact_email: profileDraft.contact_email.trim() || null,
+        contact_phone: profileDraft.contact_phone.trim() || null,
+        address: profileDraft.address.trim() || null
+      };
+      await read(sb.from('organizations').update(payload).eq('id', membership.organization_id));
+      setOrg(current => ({ ...current, ...payload }));
+      setProfileDraft({ name, contact_email: payload.contact_email || '', contact_phone: payload.contact_phone || '', address: payload.address || '' });
+      setNotice('Business profile updated.');
+    } catch (e) {
+      setError('Business profile could not be saved: ' + e.message);
+    } finally { setProfileBusy(false); }
   }
   useEffect(()=>{load();},[load]);
 
@@ -366,9 +390,9 @@ export default function App() {
   if(!sb)return <main><section className="admin-card"><h1>Supabase configuration missing</h1><p>Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in your environment.</p></section></main>;
   if(!session)return registrationOpen ? <Registration darkMode={darkMode} onToggleTheme={toggleTheme} onBack={()=>setRegistrationOpen(false)}/> : <Login darkMode={darkMode} onToggleTheme={toggleTheme} onRegister={()=>setRegistrationOpen(true)}/>;
   if(!membershipReady)return <main><p>Loading organization access…</p></main>;
-  if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
+  if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setProfileDraft({name:organization.name || '',contact_email:organization.contact_email || '',contact_phone:organization.contact_phone || '',address:organization.address || ''});setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
 
-  const tabs=[['products','Products','Catalogue','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchases','Purchase history','↗'],['stock','Stock control','Locations and movements','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business setup','Capabilities','⚙']];
+  const tabs=[['products','Products','Catalogue','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchases','Purchase history','↗'],['stock','Stock control','Locations and movements','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business settings','Profile & setup','⚙']];
   const selectTab = next => { setTab(next); setSidebarOpen(false); };
   const activeTab = tabs.find(item=>item[0]===tab) || tabs[0];
   return <div className="commercial-shell">
@@ -387,7 +411,18 @@ export default function App() {
     {error&&<div className="notice bad">{error}</div>}{notice&&<div className="notice ok">{notice}</div>}{loading&&<p className="hint">Refreshing workspace…</p>}
     {tab==='audits'&&<StockAuditSection organizationId={membership.organization_id} products={products} locations={locations} role={membership.role}/>}
     {tab==='settings'&&<section className="panel business-setup-panel">
-      <div className="admin-card setup-intro"><p className="eyebrow">Organization settings</p><h2>Business setup</h2><p className="hint">Choose one primary business type, then tailor the inventory capabilities your team uses. Existing products remain unchanged.</p></div>
+      <div className="admin-card setup-intro"><p className="eyebrow">Organization settings</p><h2>Business profile</h2><p className="hint">Manage the business identity and contact details shared across this workspace.</p></div>
+      <form className="admin-card f" onSubmit={saveBusinessProfile}>
+        <h2>Business information</h2>
+        <div className="grid">
+          <label className="full">Business name *<input value={profileDraft.name} onChange={event=>setProfileDraft(current=>({...current,name:event.target.value}))} minLength="2" maxLength="120" required disabled={!isAdmin}/></label>
+          <label>Business email<input type="email" value={profileDraft.contact_email} onChange={event=>setProfileDraft(current=>({...current,contact_email:event.target.value}))} maxLength="254" placeholder="contact@business.com" disabled={!isAdmin}/></label>
+          <label>Business phone<input type="tel" value={profileDraft.contact_phone} onChange={event=>setProfileDraft(current=>({...current,contact_phone:event.target.value}))} maxLength="30" placeholder="Contact number" disabled={!isAdmin}/></label>
+          <label className="full">Business address<textarea rows="3" value={profileDraft.address} onChange={event=>setProfileDraft(current=>({...current,address:event.target.value}))} maxLength="500" placeholder="Shop / office address" disabled={!isAdmin}/></label>
+        </div>
+        {isAdmin?<button className="btn" type="submit" disabled={profileBusy || loading}>{profileBusy?'Saving profile…':'Save business profile'}</button>:<p className="hint">Only organization owners and admins can edit business information.</p>}
+      </form>
+      <div className="admin-card setup-intro"><p className="eyebrow">Inventory configuration</p><h2>Business type & capabilities</h2><p className="hint">Choose one primary business type, then tailor the inventory capabilities your team uses. Existing products remain unchanged.</p></div>
       {!businessSetup.available&&<div className="notice">Business setup is ready for this workspace after the organization migration is applied. Until then, the existing inventory workflows remain available.</div>}
       {businessSetup.available&&<form className="admin-card f" onSubmit={saveBusinessSetup}>
         <h2>{businessSetup.completed?'Selected business type':'Choose your business type'}</h2>
