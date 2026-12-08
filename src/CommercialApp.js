@@ -235,7 +235,7 @@ export default function App() {
         read(sb.from('purchase_batches').select('*,products(name,unit),suppliers(name)').eq('organization_id',orgId).order('purchase_date',{ascending:false}).limit(200))
       ]);
       setProducts(p||[]);setSuppliers(s||[]);setLocations(l||[]);setPurchases(pu||[]);
-      setSupplierAssignment(current=>{const selected=p?.find(item=>item.id===current.product_id)||p?.[0];return {...current,product_id:selected?.id||'',supplier_id:current.product_id?current.supplier_id:(selected?.preferred_supplier_id||'')};});
+      setSupplierAssignment(current=>{const selected=p?.find(item=>item.id===current.product_id)||p?.[0];const sameProduct=selected?.id===current.product_id;return {...current,product_id:selected?.id||'',supplier_id:sameProduct?current.supplier_id:(selected?.preferred_supplier_id||'')};});
     }catch(e){setError('Could not load workspace data: '+e.message);}
     finally{setLoading(false);}
   },[membership]);
@@ -394,9 +394,9 @@ export default function App() {
     e.preventDefault();setError('');setNotice('');
     if(!purchase.product_id||!purchase.quantity||Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
     try{
-      const requestId=receiveRequestIdRef.current||(receiveRequestIdRef.current=uid());
+      const requestId=purchaseRequestIdRef.current||(purchaseRequestIdRef.current=uid());
       await read(sb.rpc('record_purchase',{p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null}));
-      receiveRequestIdRef.current=null;
+      purchaseRequestIdRef.current=null;
       setNotice('Purchase history saved. Current stock quantity was not changed.');
       setPurchase({...purchase,quantity:'',invoice_no:'',batch_number:'',note:''});await load();
     }catch(e2){setError('Purchase history could not be saved: '+e2.message);}
