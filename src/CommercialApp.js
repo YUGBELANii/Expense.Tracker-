@@ -161,7 +161,7 @@ export default function App() {
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
   const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
   const [loading,setLoading]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('');
-  const [product,setProduct]=useState({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
+  const [product,setProduct]=useState({id:null,name:'',category:'',unit:'piece',pack_size:'',quantity:'0',preferred_supplier_id:'',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
   const [productSearch,setProductSearch]=useState('');
   const [barcodeMessage,setBarcodeMessage]=useState('');
   const [barcodeBusy,setBarcodeBusy]=useState(false);
@@ -169,8 +169,9 @@ export default function App() {
   const scannerBufferRef=useRef({ value:'', startedAt:0, timer:null });
   const receiveRequestIdRef=useRef(null);
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
-  const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),location_id:'',invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
-  const [adjustment,setAdjustment]=useState({product_id:'',location_id:'',mode:'add',quantity:'',reason:''});
+  const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
+  const [supplierAssignment,setSupplierAssignment]=useState({product_id:'',supplier_id:''});
+  const [adjustment,setAdjustment]=useState({product_id:'',quantity:''});
   const [setupDraftType,setSetupDraftType]=useState('');
   const [setupDraftCapabilities,setSetupDraftCapabilities]=useState({});
   const [profileDraft,setProfileDraft]=useState({ name:'', contact_email:'', contact_phone:'', address:'' });
@@ -231,11 +232,10 @@ export default function App() {
         read(sb.from('products').select('*').eq('organization_id',orgId).order('name')),
         read(sb.from('suppliers').select('*').eq('organization_id',orgId).order('name')),
         read(sb.from('stock_locations').select('*').eq('organization_id',orgId).order('name')),
-        read(sb.from('stock_balances').select('product_id,location_id,quantity').eq('organization_id',orgId)),
         read(sb.from('purchase_batches').select('*,products(name,unit),suppliers(name)').eq('organization_id',orgId).order('purchase_date',{ascending:false}).limit(200))
       ]);
-      setProducts(p||[]);setSuppliers(s||[]);setLocations(l||[]);setBalances(b||[]);setPurchases(pu||[]);
-      setAdjustment(a=>({...a,location_id:a.location_id||l?.[0]?.id||''}));
+      setProducts(p||[]);setSuppliers(s||[]);setLocations(l||[]);setPurchases(pu||[]);
+      setSupplierAssignment(current=>({...current,product_id:current.product_id||p?.[0]?.id||'',supplier_id:current.supplier_id||s?.find(item=>item.active)?.id||''}));
     }catch(e){setError('Could not load workspace data: '+e.message);}
     finally{setLoading(false);}
   },[membership]);
@@ -330,6 +330,8 @@ export default function App() {
     e.preventDefault();setError('');setNotice('');
     const barcodeResult=validateBarcode(product.barcode);
     if(!barcodeResult.valid){setError(barcodeResult.message);return;}
+    const openingQuantity=Number(product.quantity||0);
+    if(!Number.isFinite(openingQuantity)||openingQuantity<0){setError('Opening stock must be zero or greater.');return;}
     setBarcodeBusy(true);
     try{
       const barcode=barcodeResult.value||null;
@@ -338,19 +340,29 @@ export default function App() {
         const duplicate=matches?.find(row=>row.id!==product.id);
         if(duplicate){setError(`Barcode already belongs to ${duplicate.name||'another product'} in this organization.`);return;}
       }
-      const payload={...product,organization_id:membership.organization_id,name:product.name.trim(),category:product.category.trim()||null,buy_price:Number(product.buy_price),sell_price:Number(product.sell_price),mrp:product.mrp===''?null:Number(product.mrp),low_stock_threshold:product.low_stock_threshold===''?null:Number(product.low_stock_threshold),barcode};
+      const payload={...product,organization_id:membership.organization_id,name:product.name.trim(),category:product.category.trim()||null,unit:product.unit.trim()||'piece',pack_size:product.pack_size.trim()||null,quantity:0,buy_price:Number(product.buy_price),sell_price:Number(product.sell_price),mrp:product.mrp===''?null:Number(product.mrp),low_stock_threshold:product.low_stock_threshold===''?null:Number(product.low_stock_threshold),preferred_supplier_id:product.preferred_supplier_id||null,barcode};
       delete payload.id;
-      if(product.id) await read(sb.from('products').update(payload).eq('id',product.id).eq('organization_id',membership.organization_id));
-      else await read(sb.from('products').insert(payload));
-      setProduct({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});setBarcodeMessage('');setNotice(product.id?'Product updated.':'Product created.');await load();
+      let saved;
+      if(product.id){
+        await read(sb.from('products').update(payload).eq('id',product.id).eq('organization_id',membership.organization_id));
+        saved={id:product.id};
+      }else{
+        saved=await read(sb.from('products').insert(payload).select('id').single());
+      }
+      const inventoryLocation=locations.find(location=>location.is_system&&location.name==='Inventory');
+      if(!inventoryLocation)throw new Error('Inventory setup is missing. Refresh the workspace or contact an administrator.');
+      await read(sb.rpc('apply_stock_adjustments',{p_organization_id:membership.organization_id,p_request_id:uid(),p_adjustments:[{product_id:saved.id,location_id:inventoryLocation.id,mode:'set',quantity:openingQuantity}],p_reason:product.id?'Product quantity updated':'Opening stock'}));
+      setProduct({id:null,name:'',category:'',unit:'piece',pack_size:'',quantity:'0',preferred_supplier_id:'',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
+      setBarcodeMessage('');setNotice(product.id?'Product updated.':'Product created.');await load();
     }catch(e2){
       setError(e2.code==='23505'?'That barcode is already used by another product in this organization.':'Product could not be saved: '+e2.message);
+      await load();
     } finally { setBarcodeBusy(false); }
   }
 
   function editProduct(item) {
-    setProduct({ id:item.id, name:item.name||'', category:item.category||'', unit:item.unit||'piece', buy_price:item.buy_price??'', sell_price:item.sell_price??'', mrp:item.mrp??'', barcode:item.barcode||'', low_stock_threshold:item.low_stock_threshold??'' });
-    setTab('products'); setBarcodeMessage(''); window.scrollTo({ top: 0, behavior: 'smooth' });
+    setProduct({id:item.id,name:item.name||'',category:item.category||'',unit:item.unit||'piece',pack_size:item.pack_size||'',quantity:String(item.quantity??0),preferred_supplier_id:item.preferred_supplier_id||'',buy_price:item.buy_price??'',sell_price:item.sell_price??'',mrp:item.mrp??'',barcode:item.barcode||'',low_stock_threshold:item.low_stock_threshold??''});
+    setTab('products');setBarcodeMessage('');window.scrollTo({top:0,behavior:'smooth'});
   }
 
   function generateBarcode() {
@@ -369,27 +381,36 @@ export default function App() {
     try{await read(sb.from('suppliers').insert({...supplier,organization_id:membership.organization_id,active:true}));setSupplier({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});setNotice('Supplier created.');await load();}
     catch(e2){setError('Supplier could not be saved: '+e2.message);}
   }
+  async function assignSupplierToProduct(e){
+    e.preventDefault();setError('');setNotice('');
+    if(!supplierAssignment.product_id){setError('Choose a product first.');return;}
+    try{
+      await read(sb.from('products').update({preferred_supplier_id:supplierAssignment.supplier_id||null}).eq('id',supplierAssignment.product_id).eq('organization_id',membership.organization_id));
+      setNotice(supplierAssignment.supplier_id?'Preferred supplier assigned to product.':'Preferred supplier removed from product.');
+      await load();
+    }catch(e2){setError('Supplier assignment failed: '+e2.message);}
+  }
   async function savePurchase(e){
     e.preventDefault();setError('');setNotice('');
-    if(!purchase.product_id || !purchase.quantity || Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
+    if(!purchase.product_id||!purchase.quantity||Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
     try{
-      const locationId=purchase.location_id || locations[0]?.id || '';
-      const requestId=receiveRequestIdRef.current || (receiveRequestIdRef.current=uid());
-      const args={p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_location_id:locationId||null,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null};
-      await read(sb.rpc('receive_stock',args));
-      setNotice('Stock received. Purchase and stock movement were recorded together.');
+      const requestId=receiveRequestIdRef.current||(receiveRequestIdRef.current=uid());
+      await read(sb.rpc('record_purchase',{p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null}));
+      receiveRequestIdRef.current=null;
+      setNotice('Purchase history saved. Current stock quantity was not changed.');
       setPurchase({...purchase,quantity:'',invoice_no:'',batch_number:'',note:''});await load();
-    }catch(e2){setError('Stock receipt failed: '+e2.message);}
+    }catch(e2){setError('Purchase history could not be saved: '+e2.message);}
   }
   async function saveStock(e){
     e.preventDefault();setError('');setNotice('');
+    const quantity=Number(adjustment.quantity);
+    if(!adjustment.product_id||adjustment.quantity===''||!Number.isFinite(quantity)||quantity<0){setError('Choose a product and enter a valid stock quantity.');return;}
     try{
-      let locationId=adjustment.location_id;
-      if(!locationId){const row=await read(sb.from('stock_locations').insert({organization_id:membership.organization_id,name:'Unassigned',is_system:true}).select().single());locationId=row.id;setLocations([row]);}
-      const adjustments=[{product_id:adjustment.product_id,location_id:locationId,mode:adjustment.mode,quantity:Number(adjustment.quantity)}];
-      await read(sb.rpc('apply_stock_adjustments',{p_organization_id:membership.organization_id,p_request_id:uid(),p_adjustments:adjustments,p_reason:adjustment.reason.trim()}));
-      setNotice('Stock updated and movement recorded.');setAdjustment({...adjustment,quantity:'',reason:''});await load();
-    }catch(e2){setError('Stock adjustment failed: '+e2.message);}
+      const inventoryLocation=locations.find(location=>location.is_system&&location.name==='Inventory');
+      if(!inventoryLocation)throw new Error('Inventory setup is missing. Refresh the workspace or contact an administrator.');
+      await read(sb.rpc('apply_stock_adjustments',{p_organization_id:membership.organization_id,p_request_id:uid(),p_adjustments:[{product_id:adjustment.product_id,location_id:inventoryLocation.id,mode:'set',quantity}],p_reason:'Manual stock quantity update'}));
+      setNotice('Stock quantity updated.');setAdjustment({product_id:adjustment.product_id,quantity:''});await load();
+    }catch(e2){setError('Stock quantity could not be updated: '+e2.message);}
   }
   const stockValue=useMemo(()=>products.reduce((n,p)=>n+Number(p.quantity||0)*Number(p.buy_price||0),0),[products]);
   const lowStock=products.filter(p=>Number(p.quantity||0)<=Number(p.low_stock_threshold??5));
