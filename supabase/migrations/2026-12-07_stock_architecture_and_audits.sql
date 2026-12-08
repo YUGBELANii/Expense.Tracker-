@@ -146,6 +146,10 @@ revoke all on public.stock_adjustment_requests from public, anon, authenticated;
 -- ---------------------------------------------------------------------------
 -- 2. Tenant-scoped stock and purchase permissions/policies.
 -- ---------------------------------------------------------------------------
+alter table public.stock_locations enable row level security;
+alter table public.stock_balances enable row level security;
+alter table public.stock_movements enable row level security;
+alter table public.purchase_batches enable row level security;
 do $drop_stock_policies$
 declare p record;
 begin
