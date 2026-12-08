@@ -1,5 +1,5 @@
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { sb, isAdminUser } from './lib/supabase';
 import SuppliersSection from './admin/SuppliersSection';
@@ -144,6 +144,23 @@ export default function AdminApp() {
   const section = sectionParam || 'partners';
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const requestsRef = useRef({ inFlight: new Map(), inFlightVersions: new Map(), versions: new Map(), cache: new Map(), authToken: null });
+  const historyRequestRef = useRef(0);
+  const loadingCountRef = useRef(0);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    const requests = requestsRef.current;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      historyRequestRef.current += 1;
+      requests.versions.forEach((version, key) => requests.versions.set(key, version + 1));
+      requests.inFlight.clear();
+      requests.inFlightVersions.clear();
+      requests.cache.clear();
+    };
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
@@ -244,110 +261,152 @@ export default function AdminApp() {
 
   const user = session?.user;
   const allowed = !!session && isAdminUser(user);
+  const beginLoading = useCallback(() => {
+    loadingCountRef.current += 1;
+    if (mountedRef.current) setLoading(true);
+  }, []);
+  const endLoading = useCallback(() => {
+    loadingCountRef.current = Math.max(0, loadingCountRef.current - 1);
+    if (mountedRef.current) setLoading(loadingCountRef.current > 0);
+  }, []);
 
-  const loadShelfBatches = useCallback(async () => {
-    if (!sb || !allowed) return;
-    setShelfBatchesLoading(true);
-    try {
-      const data = await ok(
-        sb.from('product_shelf_batches')
-          .select('id, product_id, batch_number, manufacturing_date, expiry_date, total_shelf_life_days, created_at, updated_at, products(name)')
-          .order('created_at', { ascending: false })
-          .limit(2000)
-      );
-      setShelfBatches(data || []);
-    } catch (e) {
-      setShelfBatches([]);
-    } finally {
-      setShelfBatchesLoading(false);
+  const requestResource = useCallback((key, fetcher, apply, force = false, slotKey = key) => {
+    if (!sb || !allowed) return Promise.resolve();
+    const requests = requestsRef.current;
+    if (!force && requests.inFlight.has(key) && requests.versions.get(slotKey) === requests.inFlightVersions.get(key)) {
+      return requests.inFlight.get(key);
     }
+    if (!force && requests.cache.has(key)) {
+      const cached = requests.cache.get(key);
+      requests.versions.set(slotKey, (requests.versions.get(slotKey) || 0) + 1);
+      if (mountedRef.current) apply(cached);
+      return Promise.resolve(cached);
+    }
+    if (force) requests.cache.delete(key);
+    const version = (requests.versions.get(slotKey) || 0) + 1;
+    requests.versions.set(slotKey, version);
+    const promise = Promise.resolve().then(fetcher).then(data => {
+      if (mountedRef.current && allowed && requests.versions.get(slotKey) === version) {
+        requests.cache.set(key, data);
+        apply(data);
+      }
+      return data;
+    }).catch(error => {
+      if (mountedRef.current && allowed && requests.versions.get(slotKey) === version) {
+        setErr(error.message || 'Failed to load admin data. Check Supabase auth/RLS policies.');
+      }
+      throw error;
+    }).finally(() => {
+      if (requests.inFlight.get(key) === promise) {
+        requests.inFlight.delete(key);
+        requests.inFlightVersions.delete(key);
+      }
+    });
+    requests.inFlight.set(key, promise);
+    requests.inFlightVersions.set(key, version);
+    return promise;
   }, [allowed]);
 
-  // Load all admin data
-  const loadAll = useCallback(async () => {
-    if (!sb || !allowed) return;
+  const loadProducts = useCallback((force = false) => requestResource('products', async () => {
+    const rows = await ok(sb.from('products').select('*').order('name'));
+    return rows || [];
+  }, setProducts, force), [requestResource]);
 
-    setLoading(true);
-    setErr('');
+  const loadManufacturers = useCallback((force = false) => requestResource('manufacturers', async () =>
+    (await ok(sb.from('manufacturers').select('*').order('name'))) || [],
+  setManufacturers, force), [requestResource]);
 
+  const loadBrands = useCallback((force = false) => requestResource('brands', async () =>
+    (await ok(sb.from('brands').select('id,name,manufacturer_id').order('name'))) || [],
+  setBrands, force), [requestResource]);
+
+  const loadSuppliers = useCallback((force = false) => requestResource('suppliers', async () =>
+    (await ok(sb.from('suppliers').select('*').order('name'))) || [],
+  setSuppliers, force), [requestResource]);
+
+  const loadProductReferences = useCallback((force = false) => Promise.allSettled([
+    loadManufacturers(force), loadBrands(force), loadSuppliers(force)
+  ]), [loadManufacturers, loadBrands, loadSuppliers]);
+
+  const loadShelfBatches = useCallback((force = false) => {
+    if (!sb || !allowed) return Promise.resolve();
+    if (mountedRef.current) setShelfBatchesLoading(true);
+    return requestResource('shelf-batches', async () =>
+      (await ok(sb.from('product_shelf_batches')
+        .select('id, product_id, batch_number, manufacturing_date, expiry_date, total_shelf_life_days, created_at, updated_at, products(name)')
+        .order('created_at', { ascending: false }).limit(2000))) || [],
+    setShelfBatches, force).catch(() => {}).finally(() => {
+      if (mountedRef.current) setShelfBatchesLoading(false);
+    });
+  }, [allowed, requestResource]);
+
+  const loadPartners = useCallback((force = false) => requestResource(
+    'delivery-partners',
+    () => ok(sb.from('delivery_partners').select('*').order('created_at')),
+    data => {
+      setPartners(data || []);
+      setSelectedPartner(current => current || data?.[0]?.id || '');
+    },
+    force
+  ), [requestResource]);
+
+  const loadDeliverySettings = useCallback((force = false) => requestResource(
+    'delivery-settings',
+    async () => (await ok(sb.from('delivery_settings').select('*').eq('id', 1)))[0] || { ...DEFAULTS },
+    data => { setSettings(data); setRatesForm(data); },
+    force
+  ), [requestResource]);
+
+  const loadMonthRecords = useCallback((force = false) => {
+    if (!sb || !allowed) return Promise.resolve();
     const m = month || today().slice(0, 7);
     const [y, mo] = m.split('-').map(Number);
+    const start = `${m}-01`;
+    const next = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+    return requestResource(`delivery-records:${m}`, () => ok(sb.from('delivery_records').select('*').gte('delivery_date', start).lt('delivery_date', next).order('delivery_date', { ascending: false }).order('created_at', { ascending: false }).limit(5000)), setRecords, force, 'delivery-records');
+  }, [allowed, month, requestResource]);
 
-    const start = m + '-01';
+  const loadMonthPayments = useCallback((force = false) => {
+    if (!sb || !allowed) return Promise.resolve();
+    const m = month || today().slice(0, 7);
+    const [y, mo] = m.split('-').map(Number);
+    const start = `${m}-01`;
+    const next = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+    return requestResource(`delivery-payments:${m}`, () => ok(sb.from('delivery_payments').select('*').gte('payment_date', start).lt('payment_date', next).order('payment_date', { ascending: false }).order('created_at', { ascending: false }).limit(5000)), setPayments, force, 'delivery-payments');
+  }, [allowed, month, requestResource]);
 
-    const next =
-      mo === 12
-        ? `${y + 1}-01-01`
-        : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+  const loadDelivery = useCallback((force = false) => Promise.allSettled([
+    loadPartners(force), loadDeliverySettings(force), loadMonthRecords(force), loadMonthPayments(force)
+  ]), [loadPartners, loadDeliverySettings, loadMonthRecords, loadMonthPayments]);
 
-    try {
-      const [ps, ss, rs, pays, productRows] = await Promise.all([
-        ok(sb.from('delivery_partners').select('*').order('created_at')),
-        ok(sb.from('delivery_settings').select('*').eq('id', 1)),
-        ok(
-          sb.from('delivery_records')
-            .select('*')
-            .gte('delivery_date', start)
-            .lt('delivery_date', next)
-            .order('delivery_date', { ascending: false })
-            .order('created_at', { ascending: false })
-            .limit(5000)
-        ),
-        ok(
-          sb.from('delivery_payments')
-            .select('*')
-            .gte('payment_date', start)
-            .lt('payment_date', next)
-            .order('payment_date', { ascending: false })
-            .order('created_at', { ascending: false })
-            .limit(5000)
-        ),
-        ok(sb.from('products').select('*').order('name'))
-      ]);
-
-      setPartners(ps);
-      setSettings(ss[0] || { ...DEFAULTS });
-      setRatesForm(ss[0] || { ...DEFAULTS });
-      setRecords(rs);
-      setPayments(pays);
-      setProducts(productRows || []);
-
-      if (!selectedPartner && ps.length) {
-        setSelectedPartner(ps[0].id);
-      }
-      await loadShelfBatches();
-      try {
-        const mans = await ok(sb.from('manufacturers').select('*').order('name'));
-        setManufacturers(mans || []);
-      } catch (_e) {
-        setManufacturers([]);
-      }
-      try {
-        const brs = await ok(sb.from('brands').select('id,name,manufacturer_id').order('name'));
-        setBrands(brs || []);
-      } catch (_e) {
-        setBrands([]);
-      }
-      try {
-        const sups = await ok(sb.from('suppliers').select('*').order('name'));
-        setSuppliers(sups || []);
-      } catch (_e) {
-        // Table missing until the suppliers/batches SQL migration is run.
-        setSuppliers([]);
-      }
-    } catch (e) {
-      setErr(
-        e.message ||
-        'Failed to load admin data. Check Supabase auth/RLS policies.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [allowed, month, selectedPartner, loadShelfBatches]);
+  const loadForSection = useCallback((force = false) => {
+    if (!allowed) return Promise.resolve();
+    const productSections = ['products', 'stock', 'suppliers', 'purchases', 'price-comparison', 'restock', 'brandAssignment', 'shelfLife'];
+    const tasks = [];
+    if (productSections.includes(section)) tasks.push(loadProducts(force));
+    if (['products', 'suppliers', 'purchases', 'restock', 'brandAssignment'].includes(section)) tasks.push(loadProductReferences(force));
+    if (section === 'manufacturers') tasks.push(loadManufacturers(force));
+    if (section === 'shelfLife') tasks.push(loadShelfBatches(force));
+    if (section === 'partners' || section === 'history') tasks.push(loadPartners(force));
+    if (section === 'salary') tasks.push(loadDelivery(force));
+    if (section === 'payments') tasks.push(loadPartners(force), loadMonthPayments(force));
+    beginLoading();
+    return Promise.allSettled(tasks).finally(endLoading);
+  }, [allowed, section, loadProducts, loadProductReferences, loadManufacturers, loadShelfBatches, loadPartners, loadMonthPayments, loadDelivery, beginLoading, endLoading]);
 
   useEffect(() => {
-    if (allowed) loadAll();
-  }, [allowed, month]); // eslint-disable-line
+    const requests = requestsRef.current;
+    const accessToken = session?.access_token || null;
+    if (requests.authToken !== accessToken || !allowed) {
+      historyRequestRef.current += 1;
+      requests.versions.forEach((version, key) => requests.versions.set(key, version + 1));
+      requests.inFlight.clear();
+      requests.inFlightVersions.clear();
+      requests.cache.clear();
+      requests.authToken = accessToken;
+    }
+  }, [allowed, session?.access_token]);
+  useEffect(() => { loadForSection(); }, [loadForSection, session?.access_token]);
 
   async function signOut() {
     if (sb) await sb.auth.signOut();
@@ -490,7 +549,7 @@ export default function AdminApp() {
       }
 
       closeProductForm();
-      await loadAll();
+      await loadProducts(true);
     } catch (er) {
       setErr('Could not save product: ' + (er.message || er));
     } finally {
@@ -514,8 +573,14 @@ export default function AdminApp() {
           .eq('id', product.id)
       );
 
+      requestsRef.current.cache.delete('products');
       setProducts(old => old.filter(p => p.id !== product.id));
       flash('Product deleted.');
+      try {
+        await loadProducts(true);
+      } catch (er) {
+        setErr('Product deleted, but the product list could not be refreshed: ' + (er.message || er));
+      }
     } catch (er) {
       setErr('Could not delete product: ' + (er.message || er));
     }
@@ -613,7 +678,7 @@ export default function AdminApp() {
         active: true
       });
 
-      await loadAll();
+      await loadPartners(true);
     } catch (er) {
       setErr(er.message || 'Failed to save partner.');
     }
@@ -636,7 +701,7 @@ export default function AdminApp() {
       );
 
       flash('Partner archived. Historical records preserved.');
-      await loadAll();
+      await loadPartners(true);
     } catch (er) {
       setErr(er.message || 'Failed to archive partner.');
     }
@@ -670,7 +735,7 @@ export default function AdminApp() {
         'Delivery rates/salary rates saved. New rates apply to future deliveries only.'
       );
 
-      await loadAll();
+      await loadDeliverySettings(true);
     } catch (er) {
       setErr(er.message || 'Failed to save rates.');
     }
@@ -703,7 +768,7 @@ export default function AdminApp() {
       }));
 
       flash('Payment recorded.');
-      await loadAll();
+      await loadMonthPayments(true);
     } catch (er) {
       setErr(er.message || 'Failed to record payment.');
     }
@@ -726,13 +791,14 @@ export default function AdminApp() {
       );
 
       flash('Payment deleted.');
-      await loadAll();
+      await loadMonthPayments(true);
     } catch (er) {
       setErr(er.message || 'Failed to delete payment.');
     }
   }
 
   async function loadHistory(partner_id) {
+    const requestId = ++historyRequestRef.current;
     setHistory({
       partner_id,
       rows: [],
@@ -761,6 +827,7 @@ export default function AdminApp() {
           .limit(1000)
       );
 
+      if (!allowed || requestId !== historyRequestRef.current) return;
       setHistory({
         partner_id,
         rows,
@@ -772,6 +839,7 @@ export default function AdminApp() {
           `lifetime payments: ${inr(sum(payRows, p => p.amount))}.`
       });
     } catch (er) {
+      if (!allowed || requestId !== historyRequestRef.current) return;
       setHistory(h => ({
         ...h,
         loading: false,
@@ -784,7 +852,7 @@ export default function AdminApp() {
     if (section === 'history' && selectedPartner) {
       loadHistory(selectedPartner);
     }
-  }, [section, selectedPartner]); // eslint-disable-line
+  }, [section, selectedPartner, session?.access_token]); // eslint-disable-line
 
   const monthRecords = records;
   const monthPayments = payments;
@@ -1007,8 +1075,7 @@ export default function AdminApp() {
       }
       setTimeout(() => setMsg(''), 3000);
       setManufacturerForm({ id: null, name: '', registered_address: '', customer_care: '', website: '' });
-      const mans = await ok(sb.from('manufacturers').select('*').order('name'));
-      setManufacturers(mans || []);
+      await loadManufacturers(true);
     } catch (er) {
       setErr('Failed to save manufacturer: ' + (er.message || er));
     } finally {
@@ -1025,7 +1092,7 @@ export default function AdminApp() {
     try {
       const { data, error } = await sb.from('brands').insert({ name, manufacturer_id: maManufacturerId }).select('id,name,manufacturer_id').single();
       if (error) throw error;
-      setBrands(prev => [...prev, data].sort((a,b) => (a.name||'').localeCompare(b.name||'')));
+      await loadBrands(true);
       setMaBrandId(data.id);
       setMaNewBrandName('');
       setMsg('Brand created and selected.');
@@ -1085,7 +1152,7 @@ export default function AdminApp() {
       setTimeout(() => setMsg(''), 4000);
       setMaSelectedIds(new Set());
       setMaPreviewOpen(false);
-      await loadAll();
+      await Promise.all([loadProducts(true), loadProductReferences(true)]);
     } catch (e) {
       setErr('Bulk assignment failed: ' + (e.message || e));
     } finally {
@@ -1108,7 +1175,7 @@ export default function AdminApp() {
         <div className="row">
           <button
             className="btn ghost small"
-            onClick={loadAll}
+            onClick={() => loadForSection(true)}
             disabled={loading}
           >
             {loading ? 'Refreshing...' : 'Refresh'}
@@ -2164,13 +2231,18 @@ export default function AdminApp() {
       )}
 
       {section === 'stock' && (
-        <StockSection products={products} onChanged={loadAll} />
+        <StockSection products={products} onChanged={() => loadProducts(true)} />
       )}
 
       {/* SUPPLIERS, PURCHASES AND RESTOCK */}
 
       {section === 'suppliers' && (
-        <SuppliersSection suppliers={suppliers} products={products} onChanged={loadAll} />
+        <SuppliersSection
+          suppliers={suppliers}
+          products={products}
+          onSuppliersChanged={() => loadProductReferences(true)}
+          onProductsChanged={() => loadProducts(true)}
+        />
       )}
 
       {section === 'price-comparison' && (
@@ -2181,7 +2253,7 @@ export default function AdminApp() {
         <PurchasesSection
           products={products}
           suppliers={suppliers}
-          onChanged={loadAll}
+          onChanged={() => loadProducts(true)}
         />
       )}
 
@@ -2191,7 +2263,7 @@ export default function AdminApp() {
           suppliers={suppliers}
           brands={brands}
           manufacturers={manufacturers}
-          onChanged={loadAll}
+          onChanged={() => loadProducts(true)}
         />
       )}
 

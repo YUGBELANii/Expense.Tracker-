@@ -35,7 +35,7 @@ function normalizePhone(v) {
 
 // Suppliers CRUD. Delete is a soft archive (active=false) so purchase
 // history keeps pointing at a real supplier.
-export default function SuppliersSection({ suppliers, products = [], onChanged }) {
+export default function SuppliersSection({ suppliers, products = [], onChanged, onSuppliersChanged, onProductsChanged }) {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
@@ -96,7 +96,8 @@ export default function SuppliersSection({ suppliers, products = [], onChanged }
         flash('Supplier created.');
       }
       setForm(emptyForm);
-      if (onChanged) await onChanged();
+      const refreshSuppliers = onSuppliersChanged || onChanged;
+      if (refreshSuppliers) await refreshSuppliers();
     } catch (er) {
       setErr('Could not save supplier: ' + (er.message || er));
     } finally {
@@ -110,7 +111,8 @@ export default function SuppliersSection({ suppliers, products = [], onChanged }
       if (!sb) throw new Error('Supabase is not configured.');
       await ok(sb.from('suppliers').update({ active: false, updated_at: new Date().toISOString() }).eq('id', s.id));
       flash('Supplier archived. Purchase history is preserved.');
-      if (onChanged) await onChanged();
+      const refreshSuppliers = onSuppliersChanged || onChanged;
+      if (refreshSuppliers) await refreshSuppliers();
     } catch (er) {
       setErr('Could not archive supplier: ' + (er.message || er));
     }
@@ -140,7 +142,8 @@ export default function SuppliersSection({ suppliers, products = [], onChanged }
       if (!sb) throw new Error('Supabase is not configured.');
       await ok(sb.from('products').update({ preferred_supplier_id: supplierId || null }).eq('id', productId));
       flash('Supplier assignment updated.');
-      if (onChanged) await onChanged();
+      const refreshProducts = onProductsChanged || onChanged;
+      if (refreshProducts) await refreshProducts();
     } catch (er) {
       setErr('Could not update supplier assignment: ' + (er.message || er));
     } finally {
@@ -272,7 +275,8 @@ export default function SuppliersSection({ suppliers, products = [], onChanged }
                           if (!sb) throw new Error('Supabase not configured.');
                           await ok(sb.from('suppliers').update({ active: true, updated_at: new Date().toISOString() }).eq('id', s.id));
                           flash('Supplier reactivated.');
-                          if (onChanged) await onChanged();
+                          const refreshSuppliers = onSuppliersChanged || onChanged;
+                          if (refreshSuppliers) await refreshSuppliers();
                         } catch (er) { setErr('Could not reactivate: ' + (er.message || er)); }
                       }}>
                         Reactivate
