@@ -1308,3 +1308,51 @@ body { overflow-x: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .commercial-sidebar, .commercial-app *, .commercial-app *::before, .commercial-app *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+
+/* Follow-up layout correction: keep the desktop catalogue readable without
+   horizontal scrolling, and use the compact card view on tablet and phone. */
+.commercial-app .product-catalogue { min-width: 0; }
+.commercial-app .product-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
+.commercial-app .product-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  font-size: .88rem;
+}
+.commercial-app .product-table th,
+.commercial-app .product-table td {
+  padding: 12px 9px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.commercial-app .product-table th:nth-child(1) { width: 16%; }
+.commercial-app .product-table th:nth-child(2) { width: 11%; }
+.commercial-app .product-table th:nth-child(3) { width: 15%; }
+.commercial-app .product-table th:nth-child(4) { width: 17%; }
+.commercial-app .product-table th:nth-child(5),
+.commercial-app .product-table th:nth-child(6) { width: 8%; }
+.commercial-app .product-table th:nth-child(7) { width: 13%; }
+.commercial-app .product-table th:nth-child(8) { width: 12%; }
+.commercial-app .product-table td details summary { overflow-wrap: anywhere; cursor: pointer; }
+.commercial-app .product-table td .btn { white-space: nowrap; }
+.product-mobile-heading h3 { color: var(--ink, #172b27); }
+.product-mobile-stock strong { color: var(--leaf, #299b83); }
+.product-mobile-stock span,
+.product-mobile-meta span { color: var(--ink, #172b27); }
+
+@media (max-width: 900px) {
+  .commercial-app .product-mobile-list { display: block; }
+  .commercial-app .product-table-wrap { display: none; }
+  .commercial-app .product-mobile-card { padding: 14px; border-radius: 12px; }
+  .commercial-app .product-mobile-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 901px) {
+  .commercial-app .product-mobile-list { display: none; }
+}
+@media (max-width: 480px) {
+  .commercial-app .product-mobile-heading { align-items: center; }
+  .commercial-app .product-mobile-heading .btn { min-height: 40px; }
+  .commercial-app .product-mobile-meta { grid-template-columns: minmax(0, 1fr); }
+}
