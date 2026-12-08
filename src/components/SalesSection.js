@@ -5,13 +5,34 @@ const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { mini
 const uid = () => crypto.randomUUID();
 
 function Invoice({ sale, onClose }) {
+  const [shareMessage, setShareMessage] = useState('');
   const snapshot = sale.invoice_snapshot || {};
   const business = snapshot.business || {};
   const customer = snapshot.customer || {};
   const items = snapshot.items || [];
+  async function shareInvoice() {
+    const lines = items.map(item => `${item.name} × ${item.quantity} = ${money(item.line_total)}`);
+    const text = [
+      business.name || 'Sales invoice',
+      `Invoice: ${snapshot.invoice_number || sale.invoice_number}`,
+      ...lines,
+      `Total: ${money(snapshot.total_amount)}`,
+      `Payment: ${snapshot.payment_method || sale.payment_method || ''}`
+    ].join('\\n');
+    try {
+      if (navigator.share) await navigator.share({ title: snapshot.invoice_number || 'Sales invoice', text });
+      else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setShareMessage('Invoice summary copied. You can paste it into WhatsApp or another app.');
+      } else setShareMessage('Sharing is not supported in this browser.');
+    } catch (error) {
+      if (error.name !== 'AbortError') setShareMessage('Could not share this invoice from this browser.');
+    }
+  }
   return <div className="sales-modal-backdrop" role="presentation" onClick={onClose}>
     <section className="admin-card sales-invoice" role="dialog" aria-modal="true" aria-label="Invoice" onClick={event => event.stopPropagation()}>
       <div className="sales-invoice-actions no-print">
+        <button className="btn ghost small" type="button" onClick={shareInvoice}>Share invoice</button>
         <button className="btn ghost small" type="button" onClick={() => window.print()}>Print / Save PDF</button>
         <button className="btn ghost small" type="button" onClick={onClose}>Close</button>
       </div>
