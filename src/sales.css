@@ -178,3 +178,23 @@
   .sales-invoice { display: block; width: 100%; height: auto; max-height: none; overflow: visible; padding: 0; }
   .sales-invoice-paper { overflow: visible; }
 }
+
+
+/* Mobile POS: let the catalogue collapse to its real content height. */
+@media (max-width:640px) {
+ .sales-section { display:block; }
+ .sales-layout { display:flex; flex-direction:column; gap:12px; }
+ .sales-catalogue,.sales-cart { width:100%; }
+ .sales-toolbar { padding:16px; gap:10px; }
+ .sales-toolbar h2 { font-size:1.35rem; line-height:1.2; }
+ .sales-toolbar .hint { margin-top:6px; line-height:1.45; }
+ .sales-toolbar input { min-height:46px; padding:10px 12px; }
+ .sales-product-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0 0; min-height:0; align-content:start; }
+ .sales-product-grid > .empty { grid-column:1 / -1; margin:0; padding:18px 12px; line-height:1.45; }
+ .sales-cart { margin-top:0; }
+ .sales-cart-lines { min-height:0; }
+ .sales-cart-lines > .empty { margin:0; padding:18px 8px; line-height:1.45; }
+ .sales-cart > div:first-child h2 { margin:2px 0 0; }
+ .sales-cart .sales-customer-fields { margin-top:14px; }
+}
+@media (max-width:380px) { .sales-product-card { min-height:104px; } .sales-toolbar h2 { font-size:1.2rem; } }
