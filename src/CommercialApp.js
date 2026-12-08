@@ -434,16 +434,39 @@ export default function App() {
     {tab==='products'&&<section className="panel">
       {isAdmin&&<form className="admin-card f" onSubmit={addProduct} onKeyDown={e=>{if(e.key==='Enter'&&e.target.tagName!=='TEXTAREA'&&e.target.type!=='submit')e.preventDefault();}}>
         <h2>{product.id?'Edit product':'Add product'}</h2>
-        <div className="grid">
-          <label>Name *<input value={product.name} onChange={e=>setProduct({...product,name:e.target.value})} required/></label>
-          {barcodeEnabled&&<label>Barcode (optional)<input value={product.barcode} onChange={e=>{setProduct({...product,barcode:e.target.value});setBarcodeMessage('');}} placeholder="Scan or enter manually" autoComplete="off"/></label>}
-          {barcodeEnabled&&<div className="row barcode-actions">
-            <button className="btn ghost small" type="button" onClick={()=>{setBarcodeMessage('');setCameraOpen(true);}}>Scan with camera</button>
-            <button className="btn ghost small" type="button" onClick={generateBarcode}>Generate internal Code 128</button>
-          </div>}
-          {barcodeEnabled&&barcodeMessage&&<p className="hint full">{barcodeMessage}</p>}
-          {barcodeEnabled&&cameraOpen&&<div className="full"><CameraBarcodeScanner onDetected={applyScannedBarcode} onClose={()=>setCameraOpen(false)}/></div>}
-          <details className="advanced-fields full"><summary>More product details</summary><div className="grid advanced-grid"><label>Category<input value={product.category} onChange={e=>setProduct({...product,category:e.target.value})}/></label>{unitsEnabled&&<label>Unit<input value={product.unit} onChange={e=>setProduct({...product,unit:e.target.value})}/></label>}<label>Buy price ₹<input type="number" min="0" step="any" value={product.buy_price} onChange={e=>setProduct({...product,buy_price:e.target.value})} required/></label><label>Sell price ₹<input type="number" min="0" step="any" value={product.sell_price} onChange={e=>setProduct({...product,sell_price:e.target.value})} required/></label><label>MRP ₹<input type="number" min="0" step="any" value={product.mrp} onChange={e=>setProduct({...product,mrp:e.target.value})}/></label><label>Low-stock threshold<input type="number" min="0" step="any" value={product.low_stock_threshold} onChange={e=>setProduct({...product,low_stock_threshold:e.target.value})}/></label></div></details>
+        <div className="product-form-section">
+          <h3>Product information</h3>
+          <div className="grid">
+            <label className="full">Product name *<input value={product.name} onChange={e=>setProduct({...product,name:e.target.value})} placeholder="Enter product name" required/></label>
+            <label>Category<input value={product.category} onChange={e=>setProduct({...product,category:e.target.value})} placeholder="e.g. Beverages"/></label>
+            {unitsEnabled&&<label>Unit<input value={product.unit} onChange={e=>setProduct({...product,unit:e.target.value})} placeholder="e.g. piece, kg, litre"/></label>}
+          </div>
+        </div>
+        {barcodeEnabled&&<div className="product-form-section">
+          <h3>Barcode</h3>
+          <div className="grid">
+            <label className="full">Barcode (optional)<input value={product.barcode} onChange={e=>{setProduct({...product,barcode:e.target.value});setBarcodeMessage('');}} placeholder="Scan or enter barcode" autoComplete="off"/></label>
+            <div className="row barcode-actions full">
+              <button className="btn ghost small" type="button" onClick={()=>{setBarcodeMessage('');setCameraOpen(true);}}>Scan with camera</button>
+              <button className="btn ghost small" type="button" onClick={generateBarcode}>Generate internal Code 128</button>
+            </div>
+            {barcodeMessage&&<p className="hint full">{barcodeMessage}</p>}
+            {cameraOpen&&<div className="full"><CameraBarcodeScanner onDetected={applyScannedBarcode} onClose={()=>setCameraOpen(false)}/></div>}
+          </div>
+        </div>}
+        <div className="product-form-section">
+          <h3>Pricing</h3>
+          <div className="grid">
+            <label>Purchase price (₹) *<input type="number" min="0" step="any" value={product.buy_price} onChange={e=>setProduct({...product,buy_price:e.target.value})} placeholder="0.00" required/></label>
+            <label>Selling price (₹) *<input type="number" min="0" step="any" value={product.sell_price} onChange={e=>setProduct({...product,sell_price:e.target.value})} placeholder="0.00" required/></label>
+            <label>Printed MRP (₹)<input type="number" min="0" step="any" value={product.mrp} onChange={e=>setProduct({...product,mrp:e.target.value})} placeholder="0.00"/></label>
+          </div>
+        </div>
+        <div className="product-form-section">
+          <h3>Stock settings</h3>
+          <div className="grid">
+            <label>Low-stock alert threshold<input type="number" min="0" step="any" value={product.low_stock_threshold} onChange={e=>setProduct({...product,low_stock_threshold:e.target.value})} placeholder="Optional"/></label>
+          </div>
         </div>
         {barcodeEnabled&&product.barcode && <BarcodePreview value={product.barcode} />}
         <div className="row"><button className="btn" disabled={barcodeBusy}>{barcodeBusy?'Saving…':product.id?'Update product':'Add product'}</button>{product.id&&<button className="btn ghost" type="button" onClick={()=>setProduct({id:null,name:'',category:'',unit:'piece',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''})}>Cancel edit</button>}</div>
