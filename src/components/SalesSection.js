@@ -36,6 +36,7 @@ function Invoice({ sale, onClose }) {
         <button className="btn ghost small" type="button" onClick={() => window.print()}>Print / Save PDF</button>
         <button className="btn ghost small" type="button" onClick={onClose}>Close</button>
       </div>
+      {shareMessage && <p className="hint no-print">{shareMessage}</p>}
       <div className="sales-invoice-paper">
         <p className="eyebrow">SALES INVOICE / RECEIPT</p>
         <h1>{business.name || 'Business'}</h1>
