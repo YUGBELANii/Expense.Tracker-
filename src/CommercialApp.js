@@ -7,17 +7,121 @@ const uid = () => crypto.randomUUID();
 const read = async query => { const { data, error } = await query; if (error) throw error; return data; };
 
 function Login({ darkMode, onToggleTheme }) {
+  const [mode, setMode] = useState('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+
   async function submit(event) {
-    event.preventDefault(); setBusy(true); setError('');
-    try { const { error: authError } = await sb.auth.signInWithPassword({ email, password }); if (authError) throw authError; }
-    catch (e) { setError(e.message || 'Sign in failed'); }
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      if (mode === 'signup') {
+        if (password.length < 8) throw new Error('Use a password with at least 8 characters.');
+        if (password !== confirmPassword) throw new Error('Passwords do not match.');
+        const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password });
+        if (authError) throw authError;
+        if (!data.session) setNotice('Account created. Check your email to confirm the address, then sign in.');
+        else setNotice('Account created. You can now set up your organization.');
+      } else {
+        const { error: authError } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+        if (authError) throw authError;
+      }
+    } catch (e) { setError(e.message || 'Authentication failed'); }
     finally { setBusy(false); }
   }
-  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>Commercial Inventory</h1><p className="hint">Sign in to your organization workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><label className="full">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required /></label></div>{error && <p className="err">{error}</p>}<button className="btn" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section></main>;
+
+  return <main className="admin-shell"><section className="admin-card login-card">
+    <div className="login-heading"><div><h1>Commercial Inventory</h1><p className="hint">{mode === 'signin' ? 'Sign in to your organization workspace.' : 'Create your account to start a workspace.'}</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}>{darkMode ? "☀️" : "🌙"}</button></div>
+    <div className="auth-mode" role="group" aria-label="Authentication mode"><button type="button" className={mode === 'signin' ? 'active' : ''} onClick={() => { setMode('signin'); setError(''); setNotice(''); }}>Sign in</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => { setMode('signup'); setError(''); setNotice(''); }}>Create account</button></div>
+    <form className="f" onSubmit={submit}><div className="grid">
+      <label className="full">Email<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
+      <label className="full">Password<input type="password" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} minLength={8} value={password} onChange={e=>setPassword(e.target.value)} required /></label>
+      {mode === 'signup' && <label className="full">Confirm password<input type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required /></label>}
+    </div>
+    {error && <p className="err" role="alert">{error}</p>}{notice && <p className="notice ok" role="status">{notice}</p>}
+    <button className="btn" disabled={busy}>{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}</button>
+    </form>
+  </section></main>;
+}
+
+function CreateOrganization({ email, onCreated, onSignOut }) {
+  const [form, setForm] = useState({ name: '', phone: '', address: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const { data, error: rpcError } = await sb.rpc('create_organization_with_owner', {
+        p_name: form.name.trim(),
+        p_contact_email: email || null,
+        p_contact_phone: form.phone.trim() || null,
+        p_address: form.address.trim() || null
+      });
+      if (rpcError) throw rpcError;
+      if (!data?.id) throw new Error('Organization was created, but its details could not be returned. Refresh and sign in again.');
+      await onCreated();
+    } catch (e) { setError(e.message || 'Could not create organization.'); }
+    finally { setBusy(false); }
+  }
+  return <main className="admin-shell"><section className="admin-card setup-card">
+    <p className="mode">FIRST-TIME SETUP</p><h1>Create your organization</h1><p className="hint">Your account is ready. Add the business workspace where your products, suppliers and stock will live.</p>
+    <form className="f" onSubmit={submit}><div className="grid">
+      <label className="full">Business / organization name *<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} minLength={2} maxLength={120} required /></label>
+      <label>Contact phone<input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} /></label>
+      <label className="full">Business address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})} /></label>
+    </div>{error && <p className="err" role="alert">{error}</p>}<button className="btn" disabled={busy}>{busy ? 'Creating…' : 'Create organization'}</button><button type="button" className="btn ghost" onClick={onSignOut}>Sign out</button></form>
+  </section></main>;
+}
+
+function BusinessSetup({ organization, onComplete, onSignOut }) {
+  const [businessType, setBusinessType] = useState(organization?.business_type || 'grocery');
+  const [capabilities, setCapabilities] = useState(() => organization?.capabilities || { inventory: true, suppliers: true, purchasing: true, stock_control: true });
+  const [contactEmail, setContactEmail] = useState(organization?.contact_email || '');
+  const [contactPhone, setContactPhone] = useState(organization?.contact_phone || '');
+  const [address, setAddress] = useState(organization?.address || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const options = [
+    ['inventory', 'Product inventory', 'Catalogues, pricing and barcodes'],
+    ['suppliers', 'Supplier directory', 'Supplier contacts and records'],
+    ['purchasing', 'Purchase records', 'Purchase batches and invoice history'],
+    ['stock_control', 'Stock control', 'Locations, adjustments and movement tracking'],
+    ['expiry_tracking', 'Expiry tracking', 'Manufacturing and expiry details'],
+    ['invoice_reconciliation', 'Invoice reconciliation', 'Compare invoice rates with saved product costs']
+  ];
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const { error: updateError } = await sb.from('organizations').update({
+        business_type: businessType,
+        capabilities,
+        contact_email: contactEmail.trim() || null,
+        contact_phone: contactPhone.trim() || null,
+        address: address.trim() || null,
+        business_setup_completed: true
+      }).eq('id', organization.id);
+      if (updateError) throw updateError;
+      await onComplete();
+    } catch (e) { setError(e.message || 'Could not save business setup.'); }
+    finally { setBusy(false); }
+  }
+  return <main className="admin-shell"><section className="admin-card setup-card">
+    <p className="mode">WORKSPACE CONFIGURATION</p><h1>Set up your business</h1><p className="hint">Choose the business category and the modules this organization needs. You can change these settings later.</p>
+    <form className="f" onSubmit={submit}><div className="grid">
+      <label className="full">Business type<select value={businessType} onChange={e=>setBusinessType(e.target.value)} required>
+        <option value="grocery">Grocery / general store</option><option value="electronics">Electronics</option><option value="clothing">Clothing</option><option value="hardware">Hardware</option><option value="pharmacy">Pharmacy</option><option value="cosmetics">Cosmetics</option><option value="stationery">Stationery</option><option value="furniture">Furniture</option><option value="custom">Other / custom</option>
+      </select></label>
+      <label>Contact email<input type="email" value={contactEmail} onChange={e=>setContactEmail(e.target.value)} /></label>
+      <label>Contact phone<input type="tel" value={contactPhone} onChange={e=>setContactPhone(e.target.value)} /></label>
+      <label className="full">Business address<input value={address} onChange={e=>setAddress(e.target.value)} /></label>
+    </div>
+    <fieldset className="capability-list"><legend>Enable modules</legend>{options.map(([key,label,description])=><label className="capability-option" key={key}><input type="checkbox" checked={Boolean(capabilities[key])} onChange={e=>setCapabilities(current=>({...current,[key]:e.target.checked}))} /><span><b>{label}</b><small>{description}</small></span></label>)}</fieldset>
+    {error && <p className="err" role="alert">{error}</p>}<button className="btn" disabled={busy}>{busy ? 'Saving setup…' : 'Save and open workspace'}</button><button type="button" className="btn ghost" onClick={onSignOut}>Sign out</button></form>
+  </section></main>;
 }
 
 export default function App() {
@@ -25,7 +129,7 @@ export default function App() {
   const toggleTheme=()=>setDarkMode(value=>!value);
   useEffect(()=>{document.documentElement.dataset.theme=darkMode?'dark':'light';try{localStorage.setItem('commercial-theme',darkMode?'dark':'light');}catch{}},[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
-  const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
+  const [membership,setMembership]=useState(null), [org,setOrg]=useState(null), [membershipReady,setMembershipReady]=useState(false);
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
   const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
   const [loading,setLoading]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('');
@@ -43,14 +147,15 @@ export default function App() {
   useEffect(()=>{
     let cancelled=false;
     async function loadMembership(){
-      setMembership(null);setOrg(null);
-      if(!session?.user)return;
+      setMembership(null);setOrg(null);setMembershipReady(false);
+      if(!session?.user){setMembershipReady(true);return;}
       try{
-        const rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id));
+        const rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,business_setup_completed,business_type,capabilities,contact_email,contact_phone,address)').eq('user_id',session.user.id));
         if(cancelled)return;
         const row=rows?.[0];
         if(row){setMembership(row);setOrg(row.organizations);}
-      }catch(e){if(!cancelled)setError('Could not load organization access: '+e.message);}
+        setMembershipReady(true);
+      }catch(e){if(!cancelled){setError('Could not load organization access: '+e.message);setMembershipReady(true);}}
     }
     loadMembership();return ()=>{cancelled=true;};
   },[session]);
@@ -111,7 +216,9 @@ export default function App() {
   if(!authReady)return <main><p>Loading authentication…</p></main>;
   if(!sb)return <main><section className="admin-card"><h1>Supabase configuration missing</h1><p>Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in your environment.</p></section></main>;
   if(!session)return <Login darkMode={darkMode} onToggleTheme={toggleTheme}/>;
-  if(!membership)return <main><section className="admin-card"><h1>No organization access</h1><p className="hint">This account has no organization membership. Ask an organization owner to invite you.</p><button className="btn ghost" onClick={()=>sb.auth.signOut()}>Sign out</button>{error&&<p className="err">{error}</p>}</section></main>;
+  if(!membershipReady)return <main className="admin-shell"><p className="hint">Checking organization access…</p></main>;
+  if(!membership)return <CreateOrganization email={session.user.email} onCreated={async()=>{const rows=await read(sb.from('organization_members').select('organization_id,role,organizations(id,name,business_setup_completed,business_type,capabilities,contact_email,contact_phone,address)').eq('user_id',session.user.id));const row=rows?.[0];if(!row)throw new Error('Organization membership was not found after creation.');setMembership(row);setOrg(row.organizations);}} onSignOut={()=>sb.auth.signOut()} />;
+  if(!org?.business_setup_completed && isAdminRole(membership.role))return <BusinessSetup organization={org} onComplete={async()=>{const rows=await read(sb.from('organizations').select('id,name,business_setup_completed,business_type,capabilities,contact_email,contact_phone,address').eq('id',membership.organization_id).single());setOrg(rows);}} onSignOut={()=>sb.auth.signOut()} />;
 
   const tabs=[['products','Products'],['suppliers','Suppliers'],['purchases','Purchases'],['stock','Stock control']];
   return <main className="commercial-app">
