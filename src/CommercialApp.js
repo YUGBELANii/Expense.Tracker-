@@ -159,7 +159,7 @@ export default function App() {
   const [membershipAttempt,setMembershipAttempt]=useState(0);
   const [businessSetup,setBusinessSetup]=useState({ businessType:'', completed:false, capabilities:{}, available:true });
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
-  const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
+  const [locations,setLocations]=useState([]), [purchases,setPurchases]=useState([]);
   const [loading,setLoading]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('');
   const [product,setProduct]=useState({id:null,name:'',category:'',unit:'piece',pack_size:'',quantity:'0',preferred_supplier_id:'',buy_price:'',sell_price:'',mrp:'',barcode:'',low_stock_threshold:''});
   const [productSearch,setProductSearch]=useState('');
@@ -228,7 +228,7 @@ export default function App() {
     setLoading(true);setError('');
     const orgId=membership.organization_id;
     try{
-      const [p,s,l,b,pu]=await Promise.all([
+      const [p,s,l,pu]=await Promise.all([
         read(sb.from('products').select('*').eq('organization_id',orgId).order('name')),
         read(sb.from('suppliers').select('*').eq('organization_id',orgId).order('name')),
         read(sb.from('stock_locations').select('*').eq('organization_id',orgId).order('name')),
@@ -501,7 +501,7 @@ export default function App() {
         <div className="product-form-section">
           <h3>Stock settings</h3>
           <div className="grid">
-            <label>Opening stock quantity<input type="number" min="0" step="any" value={product.quantity} onChange={e=>setProduct({...product,quantity:e.target.value})} placeholder="0" required/></label>
+            <label>{product.id?'Current stock quantity':'Opening stock quantity'}<input type="number" min="0" step="any" value={product.quantity} onChange={e=>setProduct({...product,quantity:e.target.value})} placeholder="0" required/></label>
             <label>Low-stock alert threshold<input type="number" min="0" step="any" value={product.low_stock_threshold} onChange={e=>setProduct({...product,low_stock_threshold:e.target.value})} placeholder="Optional"/></label>
           </div>
         </div>
