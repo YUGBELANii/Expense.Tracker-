@@ -3,6 +3,8 @@ import { sb, isAdminRole } from './lib/supabase';
 import { barcodeDataUrl, generateInternalBarcode, normalizeBarcode, validateBarcode } from './services/barcode';
 import { BUSINESS_TYPES, CAPABILITY_KEYS, CAPABILITY_LABELS, getBusinessType, normalizeCapabilities } from './businessSetup';
 import StockAuditSection from './components/StockAuditSection';
+import SalesSection from './components/SalesSection';
+import './sales.css';
 
 const money = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -426,7 +428,8 @@ export default function App() {
   if(membershipError)return <main className="access-loading"><section className="admin-card"><h1>We couldn't load your workspace</h1><p>{membershipError}</p><p className="hint">Your data has not been changed. Check your connection and try again.</p><button className="btn" type="button" onClick={()=>setMembershipAttempt(value=>value+1)}>Retry connection</button><button className="btn ghost" type="button" onClick={()=>sb.auth.signOut()}>Sign out</button></section></main>;
   if(!membership)return <OrganizationCreate darkMode={darkMode} onToggleTheme={toggleTheme} onCreated={organization=>{setOrg(organization);setProfileDraft({name:organization.name || '',contact_email:organization.contact_email || '',contact_phone:organization.contact_phone || '',address:organization.address || ''});setMembership({organization_id:organization.id,role:'owner'});setBusinessSetup({businessType:'',completed:false,capabilities:{},available:organization.business_type!==undefined});setTab('settings');}}/>;
 
-  const tabs=[['products','Products','Catalogue and opening stock','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchase history','Invoices and supplier costs','↗'],['stock','Stock control','Quantity and units','◫'],['audits','Stock audits','Count and reconcile','✓'],['settings','Business settings','Profile & setup','⚙']];
+  const canMakeSales=['owner','admin','staff'].includes(membership.role);
+  const tabs=[['products','Products','Catalogue and opening stock','▦'],['suppliers','Suppliers','Supplier directory','♧'],['purchases','Purchase history','Invoices and supplier costs','↗'],['stock','Stock control','Quantity and units','◫'],['audits','Stock audits','Count and reconcile','✓'],...(canMakeSales?[['sales','Sales & billing','Counter sales and invoices','₹']]:[]),['settings','Business settings','Profile & setup','⚙']];
   const selectTab = next => { setTab(next); setSidebarOpen(false); };
   const activeTab = tabs.find(item=>item[0]===tab) || tabs[0];
   return <div className="commercial-shell">
@@ -444,6 +447,7 @@ export default function App() {
     <section className="totals"><div className="tot"><span>Products</span><b>{products.length}</b></div><div className="tot"><span>Stock valuation (buy price)</span><b>{money(stockValue)}</b></div><div className="tot profit"><span>Low-stock items</span><b>{lowStock.length}</b></div><div className="tot"><span>Suppliers</span><b>{suppliers.length}</b></div></section>
     {error&&<div className="notice bad">{error}</div>}{notice&&<div className="notice ok">{notice}</div>}{loading&&<p className="hint">Refreshing workspace…</p>}
     {tab==='audits'&&<StockAuditSection organizationId={membership.organization_id} products={products} locations={locations} role={membership.role}/>}
+    {tab==='sales'&&<SalesSection organizationId={membership.organization_id} organization={org} products={products} onSaleCompleted={load}/>}
     {tab==='settings'&&<section className="panel business-setup-panel">
       <div className="admin-card setup-intro"><p className="eyebrow">Organization settings</p><h2>Business profile</h2><p className="hint">Manage the business identity and contact details shared across this workspace.</p></div>
       <form className="admin-card f" onSubmit={saveBusinessProfile}>
