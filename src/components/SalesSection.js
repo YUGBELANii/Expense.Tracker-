@@ -75,7 +75,7 @@ export default function SalesSection({ organizationId, products, onSaleCompleted
       (!term || `${product.name} ${product.category || ''} ${product.barcode || ''}`.toLowerCase().includes(term)));
   }, [products, search]);
 
-  const subtotal = cart.reduce((sum, item) => sum + Math.round(item.quantity * Math.round(item.sell_price * 100) / 100 * 100) / 100, 0);
+  const subtotal = cart.reduce((sum, item) => sum + Math.round(item.quantity * Math.round(item.sell_price * 100)) / 100, 0);
   const discountValue = Number(discount || 0);
   const total = Math.max(0, subtotal - (Number.isFinite(discountValue) ? discountValue : 0));
 
@@ -105,7 +105,7 @@ export default function SalesSection({ organizationId, products, onSaleCompleted
       const existing = current.find(item => item.id === product.id);
       if (existing) return current.map(item => item.id === product.id
         ? { ...item, quantity: Math.min(Number(product.quantity), item.quantity + 1) } : item);
-      return [...current, { id: product.id, name: product.name, unit: product.unit, sell_price: Number(product.sell_price), stock: Number(product.quantity), quantity: 1 }];
+      return [...current, { id: product.id, name: product.name, unit: product.unit, sell_price: Number(product.sell_price), stock: Number(product.quantity), quantity: Math.min(Number(product.quantity), 1) }];
     });
   }
 
@@ -171,7 +171,7 @@ export default function SalesSection({ organizationId, products, onSaleCompleted
         <div className="sales-cart-lines">
           {cart.map(item => <div className="sales-cart-line" key={item.id}>
             <div><b>{item.name}</b><small>{money(item.sell_price)} / {item.unit}</small></div>
-            <input aria-label={`Quantity for ${item.name}`} type="number" min="0.001" step="any" max={item.stock} value={item.quantity} onChange={event => updateQuantity(item.id, event.target.value)} />
+            <input aria-label={`Quantity for ${item.name}`} type="number" min="0.001" step="0.001" max={item.stock} value={item.quantity} onChange={event => updateQuantity(item.id, event.target.value)} />
             <button type="button" className="btn ghost small" onClick={() => setCart(current => current.filter(row => row.id !== item.id))}>Remove</button>
           </div>)}
           {!cart.length && <p className="empty">Your cart is empty. Add products to begin.</p>}
