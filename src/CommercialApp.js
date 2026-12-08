@@ -62,7 +62,8 @@ function CreateOrganization({ email, onCreated, onSignOut }) {
         p_address: form.address.trim() || null
       });
       if (rpcError) throw rpcError;
-      if (!data?.id) throw new Error('Organization was created, but its details could not be returned. Refresh and sign in again.');
+      const created = Array.isArray(data) ? data[0] : data;
+      if (!created?.id) throw new Error('Organization was created, but its details could not be returned. Refresh and sign in again.');
       await onCreated();
     } catch (e) { setError(e.message || 'Could not create organization.'); }
     finally { setBusy(false); }
@@ -79,7 +80,7 @@ function CreateOrganization({ email, onCreated, onSignOut }) {
 
 function BusinessSetup({ organization, onComplete, onSignOut }) {
   const [businessType, setBusinessType] = useState(organization?.business_type || 'grocery');
-  const [capabilities, setCapabilities] = useState(() => organization?.capabilities || { inventory: true, suppliers: true, purchasing: true, stock_control: true });
+  const [capabilities, setCapabilities] = useState(() => ({ inventory: true, suppliers: true, purchasing: true, stock_control: true, ...(organization?.capabilities || {}) }));
   const [contactEmail, setContactEmail] = useState(organization?.contact_email || '');
   const [contactPhone, setContactPhone] = useState(organization?.contact_phone || '');
   const [address, setAddress] = useState(organization?.address || '');
