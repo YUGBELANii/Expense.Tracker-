@@ -154,7 +154,9 @@ export default function App() {
   },[darkMode]);
   const [session,setSession]=useState(null), [authReady,setAuthReady]=useState(false);
   const [membership,setMembership]=useState(null), [org,setOrg]=useState(null);
-  const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);\n  const [membershipError,setMembershipError]=useState('');\n  const [membershipAttempt,setMembershipAttempt]=useState(0);
+  const [membershipReady,setMembershipReady]=useState(false), [registrationOpen,setRegistrationOpen]=useState(false);
+  const [membershipError,setMembershipError]=useState('');
+  const [membershipAttempt,setMembershipAttempt]=useState(0);
   const [businessSetup,setBusinessSetup]=useState({ businessType:'', completed:false, capabilities:{}, available:true });
   const [tab,setTab]=useState('products'), [products,setProducts]=useState([]), [suppliers,setSuppliers]=useState([]);
   const [locations,setLocations]=useState([]), [balances,setBalances]=useState([]), [purchases,setPurchases]=useState([]);
@@ -164,9 +166,10 @@ export default function App() {
   const [barcodeMessage,setBarcodeMessage]=useState('');
   const [barcodeBusy,setBarcodeBusy]=useState(false);
   const [cameraOpen,setCameraOpen]=useState(false);
-  const scannerBufferRef=useRef({ value:'', startedAt:0, timer:null });\n  const receiveRequestIdRef=useRef(null);
+  const scannerBufferRef=useRef({ value:'', startedAt:0, timer:null });
+  const receiveRequestIdRef=useRef(null);
   const [supplier,setSupplier]=useState({name:'',phone:'',email:'',contact_person:'',address:'',gstin:''});
-  const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
+  const [purchase,setPurchase]=useState({product_id:'',supplier_id:'',quantity:'',buy_price:'',purchase_date:today(),location_id:'',invoice_no:'',batch_number:'',manufacturing_date:'',expiry_date:'',note:''});
   const [adjustment,setAdjustment]=useState({product_id:'',location_id:'',mode:'add',quantity:'',reason:''});
   const [setupDraftType,setSetupDraftType]=useState('');
   const [setupDraftCapabilities,setSetupDraftCapabilities]=useState({});
@@ -371,7 +374,8 @@ export default function App() {
     if(!purchase.product_id || !purchase.quantity || Number(purchase.quantity)<=0){setError('Choose a product and enter a quantity greater than zero.');return;}
     try{
       const locationId=purchase.location_id || locations[0]?.id || '';
-      const requestId=receiveRequestIdRef.current || (receiveRequestIdRef.current=uid());\n      const args={p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_location_id:locationId||null,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null};
+      const requestId=receiveRequestIdRef.current || (receiveRequestIdRef.current=uid());
+      const args={p_organization_id:membership.organization_id,p_request_id:requestId,p_product_id:purchase.product_id,p_location_id:locationId||null,p_quantity:Number(purchase.quantity),p_buy_price:purchase.buy_price===''?null:Number(purchase.buy_price),p_supplier_id:purchase.supplier_id||null,p_purchase_date:purchase.purchase_date,p_invoice_no:purchase.invoice_no||null,p_batch_number:purchase.batch_number||null,p_manufacturing_date:purchase.manufacturing_date||null,p_expiry_date:purchase.expiry_date||null,p_note:purchase.note||null};
       await read(sb.rpc('receive_stock',args));
       setNotice('Stock received. Purchase and stock movement were recorded together.');
       setPurchase({...purchase,quantity:'',invoice_no:'',batch_number:'',note:''});await load();
