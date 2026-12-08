@@ -1,7 +1,9 @@
 # Product, Supplier and Stock Workflow Simplification
 
 **Branch:** `feature/simplified-product-stock-workflow`  
-**Scope:** Product entry, supplier assignment, purchase history, stock quantity control and internal stock ledger.
+**Scope:** Product entry, supplier assignment, purchase history, stock quantity control and internal stock ledger.  
+**Implementation:** PR #21 merged to main; automated tests and production build passed.  
+**Database:** `single_product_stock_workflow` migration applied to the linked Supabase production project and verified.
 
 ## Operating decision
 
@@ -78,20 +80,24 @@ The internal location is an implementation detail only; operators no longer sele
 
 | Organization | Products | Suppliers | Purchases | Locations | Balances | Movements | Audits |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Existing workspace | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| Existing workspace | 2 | 1 | 1 | 0 | 0 | 0 | 0 |
 | Second workspace | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+After migration, each organization has one hidden `Inventory` ledger bucket. The active workspace has two zero-quantity product balance rows; the second workspace has none. Existing product, supplier and purchase-history records remain. No stock movements or audits were created.
 
 The existing product had quantity 0. The existing supplier and purchase history row were retained. No supplier was auto-assigned because the existing product had no preferred supplier reference.
 
-## Validation required
-- GitHub Actions tests and production build.
-- Apply the new migration after code review.
-- Verify the Inventory ledger bucket exists for each organization.
-- Test product create/edit with opening/current quantity.
-- Test preferred supplier assignment from both Products and Suppliers.
-- Test Purchase History and verify stock quantity does not change.
-- Test Stock Control and verify quantity, unit and pack size are displayed without location controls.
-- Test stock audit creation and reconciliation using the hidden Inventory bucket.
-- Perform visual checks on a narrow Android screen.
+## Validation status
+- GitHub Actions tests passed.
+- Production build passed.
+- Supabase migration applied successfully.
+- Verified one internal Inventory bucket per organization.
+- Verified the obsolete `receive_stock` RPC is absent and `record_purchase` remains available.
+- Still required: test product create/edit with opening/current quantity.
+- Still required: test preferred supplier assignment from both Products and Suppliers.
+- Still required: test Purchase History and verify stock quantity does not change.
+- Still required: test Stock Control and verify quantity, unit and pack size are displayed without location controls.
+- Still required: test stock audit creation and reconciliation using the hidden Inventory bucket.
+- Still required: perform visual checks on a narrow Android screen.
 
 No product, supplier or purchase-history records are deleted by this change.
