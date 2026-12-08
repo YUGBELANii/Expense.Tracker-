@@ -95,7 +95,11 @@ function Registration({ darkMode, onToggleTheme, onBack }) {
   const [terms, setTerms] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [verificationEmail, setVerificationEmail] = useState('');
+  const [resending, setResending] = useState(false);
+  const [resendNotice, setResendNotice] = useState('');
   const [busy, setBusy] = useState(false);
+
   async function submit(event) {
     event.preventDefault(); setError(''); setSuccess('');
     if (password !== confirmPassword) { setError('Passwords do not match.'); return; }
@@ -103,13 +107,67 @@ function Registration({ darkMode, onToggleTheme, onBack }) {
     if (!terms) { setError('Please accept the terms to create an account.'); return; }
     setBusy(true);
     try {
-      const { data, error: authError } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { full_name: fullName.trim() }, emailRedirectTo: authRedirectTo() } });
+      const normalizedEmail = email.trim();
+      const { data, error: authError } = await sb.auth.signUp({ email: normalizedEmail, password, options: { data: { full_name: fullName.trim() }, emailRedirectTo: authRedirectTo() } });
       if (authError) throw authError;
-      setSuccess(data.session ? 'Account created. Continue by creating your organization.' : 'Account created. Check your email to verify your address, then sign in.');
+      if (data.session) {
+        setSuccess('Account created. Continue by creating your organization.');
+      } else {
+        setVerificationEmail(normalizedEmail);
+        setResendNotice('');
+      }
     } catch (e) { setError(e.message || 'Registration failed.'); }
     finally { setBusy(false); }
   }
-  return <main className="admin-shell"><section className="admin-card login-card"><div className="login-heading"><div><h1>Create your account</h1><p className="hint">Start your VyapiOne workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>{darkMode ? '☀️' : '🌙'}</button></div><form className="f" onSubmit={submit}><div className="grid"><label className="full">Full name<input value={fullName} onChange={e=>setFullName(e.target.value)} autoComplete="name" required /></label><label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" minLength="8" required /></label><label>Confirm password<input type="password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} autoComplete="new-password" minLength="8" required /></label></div><label className="check-row"><input type="checkbox" checked={terms} onChange={e=>setTerms(e.target.checked)} required /> <span>I agree to the account terms.</span></label>{error&&<p className="err">{error}</p>}{success&&<p className="notice ok">{success}</p>}<button className="btn" disabled={busy}>{busy?'Creating account…':'Create account'}</button><button className="btn ghost" type="button" onClick={onBack}>Back to sign in</button></form></section></main>;
+
+  async function resendVerification() {
+    setResending(true); setError(''); setResendNotice('');
+    try {
+      const { error: resendError } = await sb.auth.resend({
+        type: 'signup',
+        email: verificationEmail,
+        options: { emailRedirectTo: authRedirectTo() }
+      });
+      if (resendError) throw resendError;
+      setResendNotice('A new verification email has been sent. Check your inbox and spam folder.');
+    } catch (e) {
+      setError(e.message || 'Could not resend the verification email. Please try again later.');
+    } finally { setResending(false); }
+  }
+
+  return <main className="admin-shell">
+    <section className="admin-card login-card">
+      <div className="login-heading"><div><h1>Create your account</h1><p className="hint">Start your VyapiOne workspace.</p></div><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>{darkMode ? '☀️' : '🌙'}</button></div>
+      <form className="f" onSubmit={submit}>
+        <div className="grid">
+          <label className="full">Full name<input value={fullName} onChange={e=>setFullName(e.target.value)} autoComplete="name" required /></label>
+          <label className="full">Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required /></label>
+          <label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" minLength="8" required /></label>
+          <label>Confirm password<input type="password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} autoComplete="new-password" minLength="8" required /></label>
+        </div>
+        <label className="check-row"><input type="checkbox" checked={terms} onChange={e=>setTerms(e.target.checked)} required /> <span>I agree to the account terms.</span></label>
+        {error&&<p className="err" role="alert">{error}</p>}
+        {success&&<p className="notice ok" role="status">{success}</p>}
+        <button className="btn" disabled={busy}>{busy?'Creating account…':'Create account'}</button>
+        <button className="btn ghost" type="button" onClick={onBack}>Back to sign in</button>
+      </form>
+    </section>
+    {verificationEmail && <div role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setVerificationEmail('');}} style={{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',padding:20,background:'rgba(10,20,18,.66)',backdropFilter:'blur(5px)'}}>
+      <section role="dialog" aria-modal="true" aria-labelledby="verification-title" style={{width:'min(100%,440px)',padding:28,borderRadius:18,background:'var(--ci-surface, #fff)',color:'var(--ci-text, #172b27)',boxShadow:'0 24px 80px rgba(0,0,0,.28)'}}>
+        <div aria-hidden="true" style={{width:52,height:52,display:'grid',placeItems:'center',marginBottom:18,borderRadius:14,background:'rgba(41,155,131,.12)',fontSize:26}}>✉️</div>
+        <p className="eyebrow">One last step</p>
+        <h2 id="verification-title" style={{margin:'6px 0 10px'}}>Verify your email</h2>
+        <p className="hint">We sent a verification link to:</p>
+        <p style={{fontWeight:700,overflowWrap:'anywhere',margin:'8px 0 16px'}}>{verificationEmail}</p>
+        <p className="hint">Open the link in that email to verify your address. You can sign in after verification. If you do not see it, check your spam folder.</p>
+        {resendNotice && <p className="notice ok" role="status">{resendNotice}</p>}
+        {error && <p className="err" role="alert">{error}</p>}
+        <button className="btn" type="button" onClick={resendVerification} disabled={resending}>{resending?'Sending…':'Resend verification email'}</button>
+        <button className="btn ghost" type="button" onClick={()=>{setVerificationEmail('');onBack();}}>I've verified — go to sign in</button>
+        <button className="btn ghost" type="button" onClick={()=>setVerificationEmail('')}>I'll do this later</button>
+      </section>
+    </div>}
+  </main>;
 }
 
 function Login({ darkMode, onToggleTheme, onRegister }) {
