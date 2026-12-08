@@ -1208,3 +1208,103 @@ body { overflow-x: hidden; }
   .product-mobile-stock { margin-top: 9px; padding: 8px 0; }
   .product-mobile-meta { gap: 8px 14px; }
 }
+
+
+/* Responsive/performance pass — desktop, tablet and touch devices */
+.commercial-app { min-width: 0; }
+.commercial-app .panel { min-width: 0; }
+.commercial-app .admin-card,
+.commercial-app .tot,
+.commercial-app .pcard { min-width: 0; }
+.commercial-app input,
+.commercial-app select,
+.commercial-app textarea,
+.commercial-app button { max-width: 100%; }
+.commercial-app .wrap { -webkit-overflow-scrolling: touch; }
+.commercial-app .dt { scrollbar-width: thin; }
+.commercial-app .dt table { width: 100%; }
+.commercial-app .product-table-wrap { contain: layout paint; }
+.commercial-app .product-mobile-list { display: none; }
+.commercial-app .product-table td { overflow-wrap: anywhere; }
+.commercial-app .product-table td[data-label="Actions"] { white-space: nowrap; }
+.commercial-app .tabs { scrollbar-width: none; }
+.commercial-app .tabs::-webkit-scrollbar { display: none; }
+.commercial-app .tab { flex: 0 0 auto; }
+.commercial-app .tools input { min-width: min(100%, 220px); }
+.commercial-app .f .grid > * { min-width: 0; }
+.commercial-app .admin-card { content-visibility: auto; contain-intrinsic-size: auto 360px; }
+.commercial-app .page-header,
+.commercial-app .totals,
+.commercial-app .tabs,
+.commercial-app .panel { content-visibility: visible; }
+.commercial-app button,
+.commercial-app a,
+.commercial-app input,
+.commercial-app select,
+.commercial-app textarea { touch-action: manipulation; }
+.commercial-app button { -webkit-tap-highlight-color: transparent; }
+.commercial-app .btn:disabled { cursor: not-allowed; opacity: .58; box-shadow: none; }
+.commercial-app :where(input,select,textarea) { color-scheme: light; }
+:root[data-theme="dark"] .commercial-app :where(input,select,textarea) { color-scheme: dark; }
+
+@media (min-width: 1440px) {
+  .commercial-shell > .commercial-app { padding-left: clamp(40px, 4vw, 76px); padding-right: clamp(40px, 4vw, 76px); }
+  .commercial-app > .panel { max-width: 1380px; }
+  .commercial-app .product-table th,
+  .commercial-app .product-table td { padding: 14px 16px; }
+}
+@media (min-width: 901px) and (max-width: 1180px) {
+  .commercial-sidebar { width: 224px; flex-basis: 224px; }
+  .commercial-shell > .commercial-app { width: calc(100% - 224px); padding-left: 24px; padding-right: 24px; }
+  .commercial-app .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .commercial-sidebar { padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: max(18px, env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+  .commercial-app .mobile-topbar { position: sticky; top: 0; z-index: 30; padding-top: env(safe-area-inset-top); min-height: calc(62px + env(safe-area-inset-top)); }
+  .commercial-app .page-header { align-items: flex-start; }
+  .commercial-app .page-header > div { min-width: 0; }
+  .commercial-app .admin-card { content-visibility: visible; }
+}
+@media (max-width: 640px) {
+  .commercial-shell > .commercial-app { padding-left: 12px; padding-right: 12px; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+  .commercial-app .mobile-topbar { margin-left: -12px; margin-right: -12px; padding-left: 12px; padding-right: 12px; }
+  .commercial-app .page-header { gap: 8px; }
+  .commercial-app .page-header h1 { font-size: clamp(1.35rem, 6vw, 1.7rem); }
+  .commercial-app .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .commercial-app .tot { min-height: 88px; }
+  .commercial-app .tot span { min-height: 0; }
+  .commercial-app .tabs { position: sticky; top: calc(62px + env(safe-area-inset-top)); z-index: 20; padding: 4px 0 0; background: var(--ci-bg); }
+  .commercial-app .tab { min-height: 44px; padding: 10px 12px; }
+  .commercial-app .tools { display: flex; flex-direction: column; align-items: stretch; }
+  .commercial-app .tools > * { width: 100%; min-width: 0; }
+  .commercial-app .grid { grid-template-columns: minmax(0, 1fr); }
+  .commercial-app .grid .full { grid-column: 1; }
+  .commercial-app .row { justify-content: stretch; }
+  .commercial-app .row > .btn { flex: 1 1 100%; }
+  .commercial-app .f > .btn { width: 100%; }
+  .commercial-app .product-table-wrap { display: none; }
+  .commercial-app .product-mobile-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .commercial-app .product-mobile-card { min-width: 0; padding: 14px; border: 1px solid var(--ci-border); border-radius: 13px; background: var(--ci-surface); }
+  .commercial-app .product-mobile-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .commercial-app .product-mobile-heading h3 { margin: 0; overflow-wrap: anywhere; font-size: 1rem; }
+  .commercial-app .product-mobile-heading span { display: block; margin-top: 3px; color: var(--muted); font-size: .8rem; }
+  .commercial-app .product-mobile-stock { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px; padding: 12px 0; margin: 10px 0; border-top: 1px solid var(--ci-border); border-bottom: 1px solid var(--ci-border); }
+  .commercial-app .product-mobile-stock strong { font-size: 1.45rem; }
+  .commercial-app .product-mobile-stock span,
+  .commercial-app .product-mobile-stock small { color: var(--muted); }
+  .commercial-app .product-mobile-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .commercial-app .product-mobile-meta > span { min-width: 0; overflow-wrap: anywhere; font-size: .83rem; }
+  .commercial-app .product-mobile-meta b { display: block; margin-bottom: 2px; color: var(--muted); font-size: .68rem; letter-spacing: .05em; text-transform: uppercase; }
+  .commercial-app .product-mobile-meta code { overflow-wrap: anywhere; }
+  .commercial-app .dt { max-width: 100%; }
+  .commercial-app .dt table { min-width: 620px; }
+  .commercial-app .notice { overflow-wrap: anywhere; }
+}
+@media (max-width: 380px) {
+  .commercial-app .tot { padding: 10px; }
+  .commercial-app .tot b { font-size: 1.2rem; }
+  .commercial-app .product-mobile-meta { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .commercial-sidebar, .commercial-app *, .commercial-app *::before, .commercial-app *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
